@@ -36,12 +36,22 @@ ros2_ws/src/robomini_vision/robomini_vision/
       └────────┬────────┘                        │
                │ 窗口/初始化/收敛完成              │
                ▼                                 │
-          ┌─────────┐   连续对准 stable_seconds  ┌──────┐
-          │  TRACK  │──────────────────────────►│ FIRE │
+          ┌─────────┐  连续对准 stable_seconds  ┌──────┐
+          │  TRACK  │──────────────────────────►│ STACK│  锁定 target_time
           └────┬────┘                           └──┬───┘
-               │ 失去目标                         │
-               └──────────────► CENTER ◄───────────┘
+               │ 失去目标                          │ 每帧预测同一未来时刻
+               │                                  ▼
+               │                              ┌──────┐
+               └────────────► CENTER ◄────────│ FIRE │
+                                              └──────┘
 ```
+
+锁定后的逻辑（`target_time` 固定）：
+
+- 每帧用同一个 `target_time` 预测未来靶位姿；
+- 新预测与锁定的 `target_yaw/pitch` 都小于 `fire_tolerance` → `FIRE`；
+- 否则用 `alpha` 平滑修正 `target_yaw/pitch`，继续 `STACK`；
+- `target_time` 过期 >0.3 s → 放弃锁定，重新跟踪。
 
 ### 最小二乘（mode=0）
 
@@ -125,6 +135,9 @@ ros2 service call /rune/set_mode robomini_interfaces/srv/SetRuneMode "{mode: big
 | `ekf_r` | 0.01 | EKF 测角噪声方差 |
 | `ekf_a0` | 0.0 | >0 时固定 a（大机关 1.0） |
 | `ekf_w0` | 0.0 | >0 时固定 w（大机关 1.95） |
+| `alpha` | 0.6 | 锁定角的平滑系数 |
+| `fixed_pred_time` | 0.1 | 锁定未来击打时刻的附加提前量 s |
+| `debug_compare` | false | 与 `/rune/state` 对比（仅诊断） |
 
 launch 覆盖：
 
@@ -171,7 +184,7 @@ ros2 topic echo /score --once
 ```bash
 cd ros2_ws/src/robomini_vision
 /usr/bin/python3 -m pytest -q
-# 22 passed
+# 23 passed
 ```
 
 覆盖：检测 4/2 根、几何投影/弹道、LS 预测、EKF 1 s 初始化门限、空窗口保护、

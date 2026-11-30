@@ -32,6 +32,9 @@ def generate_launch_description():
     ekf_w0 = LaunchConfiguration("ekf_w0")
     lost_grace = LaunchConfiguration("lost_grace_seconds")
     track_tol = LaunchConfiguration("track_tolerance")
+    alpha = LaunchConfiguration("alpha")
+    fixed_pred = LaunchConfiguration("fixed_pred_time")
+    debug_compare = LaunchConfiguration("debug_compare")
 
     return LaunchDescription([
         DeclareLaunchArgument("side", default_value="blue"),
@@ -48,6 +51,9 @@ def generate_launch_description():
         DeclareLaunchArgument("debug_image", default_value="true"),
         DeclareLaunchArgument("lost_grace_seconds", default_value="0.2"),
         DeclareLaunchArgument("track_tolerance", default_value="0.04"),
+        DeclareLaunchArgument("alpha", default_value="0.6"),
+        DeclareLaunchArgument("fixed_pred_time", default_value="0.1"),
+        DeclareLaunchArgument("debug_compare", default_value="false"),
         DeclareLaunchArgument("ekf_a0", default_value="0.0",
                               description="known EKF amplitude (0 = estimate)"),
         DeclareLaunchArgument("ekf_w0", default_value="0.0",
@@ -73,6 +79,9 @@ def generate_launch_description():
                     "ekf_w0": ParameterValue(ekf_w0, value_type=float),
                     "lost_grace_seconds": ParameterValue(lost_grace, value_type=float),
                     "track_tolerance": ParameterValue(track_tol, value_type=float),
+                    "alpha": ParameterValue(alpha, value_type=float),
+                    "fixed_pred_time": ParameterValue(fixed_pred, value_type=float),
+                    "debug_compare": ParameterValue(debug_compare, value_type=bool),
                 },
             ],
         ),

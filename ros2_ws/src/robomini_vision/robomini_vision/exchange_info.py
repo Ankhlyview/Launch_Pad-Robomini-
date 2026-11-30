@@ -166,6 +166,8 @@ def main(args=None):
     node.declare_parameter("ekf_r", 0.01)
     node.declare_parameter("ekf_a0", 0.0)             # >0: known big-rune amplitude
     node.declare_parameter("ekf_w0", 0.0)             # >0: known big-rune omega
+    node.declare_parameter("alpha", 0.6)              # target_yaw/pitch smoothing
+    node.declare_parameter("fixed_pred_time", 0.1)    # extra lock lead (s)
     node.declare_parameter("debug_image", True)
     node.declare_parameter("debug_rate", 10.0)
     node.declare_parameter("debug_compare", False)
@@ -193,6 +195,8 @@ def main(args=None):
         ekf_r=float(node.get_parameter("ekf_r").value),
         ekf_a0=float(node.get_parameter("ekf_a0").value),
         ekf_w0=float(node.get_parameter("ekf_w0").value),
+        alpha=float(node.get_parameter("alpha").value),
+        fixed_pred_time=float(node.get_parameter("fixed_pred_time").value),
         debug=bool(node.get_parameter("debug_image").value),
     )
     bridge = VisionRosBridge(node, processor,

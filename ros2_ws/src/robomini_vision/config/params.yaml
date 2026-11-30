@@ -17,9 +17,12 @@ robomini_vision:
     ekf_r: 0.01
     ekf_a0: 0.0              # >0 时用已知 a（大机关 1.0）
     ekf_w0: 0.0              # >0 时用已知 w（大机关 1.95）
+    alpha: 0.6               # target_yaw/pitch 平滑系数
+    fixed_pred_time: 0.1     # 锁定击打时刻的额外提前量 s
 
     fire: true
     fire_tolerance: 0.022    # rad
 
     debug_image: true
     debug_rate: 10.0
+    debug_compare: false     # 与 /rune/state 比较（仅诊断）

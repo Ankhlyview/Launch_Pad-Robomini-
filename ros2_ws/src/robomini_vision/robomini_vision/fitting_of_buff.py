@@ -169,12 +169,18 @@ class Fitting:
                      for v in vals]
         return float(max(unwrapped) - min(unwrapped))
 
-    def predict(self, delta):
+    def predict(self, delta, is_only: bool = False):
         """按当前模式预测 delta 秒后的角度。
 
-        mode=0：最小二乘（窗口内 (t, theta) 直线拟合）；
-        mode=1：EKF；1 s 初始化完成前返回 None。
+        ``is_only=True`` 时只按 EKF 模型外推，不做状态更新，也不要求窗口非空；
+        这是用户逻辑里“锁定未来 target_time”使用的接口。
         """
+        if is_only:
+            if (not self.ekf_ready or self.X is None
+                    or self.now is None):
+                return None
+            return self.EKF.predict_theta(self.X, self.now, self.now + delta)
+
         if not self.window_theta:
             return None
         if self.mode == 1:
@@ -351,5 +357,3 @@ class Fitting:
         self.pred_theta = ekf.predict_theta(self.X, self.now, self.pred_time)
         return self.pred_theta
     
-    def predict(self,delta,is_only:bool):
-        return self.EKF.predict_theta(self.X, self.now, self.now+delta)
