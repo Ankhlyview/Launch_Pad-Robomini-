@@ -350,3 +350,6 @@ class Fitting:
         self.pred_time = self.now + delta
         self.pred_theta = ekf.predict_theta(self.X, self.now, self.pred_time)
         return self.pred_theta
+    
+    def predict(self,delta,is_only:bool):
+        return self.EKF.predict_theta(self.X, self.now, self.now+delta)

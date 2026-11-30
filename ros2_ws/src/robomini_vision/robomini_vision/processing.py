@@ -101,6 +101,13 @@ class RuneProcessor:
         self.last_seen = None
         self.last_update = None
 
+        self.target_yaw = None
+        self.target_pitch = None
+        self.target_time = None
+        self.have_target = False
+        self.alpha = 0.6  # 这个是我们对于后面的相信的值
+        self.fixed_pred_time = 0.1
+
     # ------------------------------------------------------------------
     # helpers
     # ------------------------------------------------------------------
@@ -208,6 +215,8 @@ class RuneProcessor:
             self.last_update = upd
             return upd
 
+        """
+
         # ---------------- prediction ----------------
         track_ready = True
         theta_model = None
@@ -276,3 +285,114 @@ class RuneProcessor:
             event=event)
         self.last_update = upd
         return upd
+
+        """
+        if self.have_target is True and self.target_yaw is not None and self.target_pitch is not None :
+            theta_model = None
+            theta_target = None
+            if self.mode == 0:
+                if len(self.fit.window_time) < self.fit.min_length:
+                    raise ValueError("常理来讲没有这种情况1")
+                theta_model = self.fit.Omega(self.lead_ls)
+                theta_target = self.fit.Omega(self.target_time - now)
+            else:
+                if not self.fit.ekf_ready:
+                    raise ValueError("常理来讲没有这种情况2")
+                theta_model = self.fit.predict(self.lead_ekf)
+                theta_target = self.fit.predict(self.target_time-now,True)
+                # 这个是不做正常更新的，单纯是为了给一个更合理的估计
+
+            if theta_model is None and theta_target is None:
+                raise ValueError("常理来讲没有这个情况3")
+            
+            real_theta = self.fit.theta_sign * float(theta_model)
+            real_theta_target = self.fit.theta_sign * float(theta_target)
+
+            target = gw.target_point(self.side,real_theta_target)
+            yaw_n,pitch_n = gw.aim_at(self.side,target,self.ball_speed,yaw,pitch,3)
+
+            if self.last_theta is not None:
+                jump = abs(gw.wrap_pi(real_theta - self.last_theta))
+                if jump > 0.5 * (2.0 * math.pi/5.0):
+                    upd = self._center_update(yaw,pitch,blades,"准备打靶的期间出现跳变")
+            self.last_theta = real_theta
+            err_yaw = abs(yaw_n - self.target_yaw)
+            err_pitch = abs(pitch_n-self.target_pitch)
+            if err_yaw <= self.fire_tolerance and err_pitch <= self.fire_tolerance:
+                upd = VisionUpdate(yaw = yaw_n,pitch=pitch_n,mode=2,target=target,state = "FIRE",debug = None,event = "fire")
+            else:
+                self.target_yaw = self.alpha * yaw_n + (1-self.alpha)*self.target_yaw
+                self.target_pitch = self.alpha * pitch_n + (1-self.alpha)*self.target_pitch
+                upd = VisionUpdate(yaw = self.target_yaw,pitch = self.target_pitch,mode = 1,target = target,state = "STACK",debug = None,event = "stack")
+            self.last_update = upd
+            return upd
+        else:
+            track_ready = True
+            theta_model = None
+            if self.mode == 0:
+                if len(self.fit.window_theta) < self.fit.min_length:
+                    track_ready = False
+                    theta_model = float(self.fit.window_theta[-1])
+                else:
+                    theta_model = self.fit.Omega(self.lead_ls)
+            else:
+                settled = (self.ekf_ready_at is not None
+                        and now - self.ekf_ready_at >= self.ekf_settle_seconds)
+                track_ready = bool(settled)
+                theta_model = self.fit.predict(self.lead_ekf)
+
+            if theta_model is None:
+                self.stable_since = None
+                return self._center_update(yaw, pitch, blades, "WAIT_PREDICTION")
+
+            real_theta = self.fit.theta_sign * float(theta_model)
+            target = gw.target_point(self.side, real_theta)
+            yaw_c, pitch_c = gw.aim_at(self.side, target, self.ball_speed,
+                                    yaw, pitch, 3)
+
+            # 换靶时重置稳定计时（72° 跳变）
+            if self.last_theta is not None:
+                jump = abs(gw.wrap_pi(real_theta - self.last_theta))
+                if jump > 0.5 * (2.0 * math.pi / 5.0):
+                    self.stable_since = None
+            self.last_theta = real_theta
+
+            err_yaw = gw.wrap_pi(yaw_c - yaw)
+            err_pitch = pitch_c - pitch
+            aligned_fire = (abs(err_yaw) < self.fire_tolerance
+                            and abs(err_pitch) < self.fire_tolerance)
+            aligned_track = (abs(err_yaw) < self.track_tolerance
+                            and abs(err_pitch) < self.track_tolerance)
+
+            if track_ready and aligned_track:
+                if self.stable_since is None:
+                    self.stable_since = now
+                stable = (now - self.stable_since) >= self.stable_seconds
+            else:
+                self.stable_since = None
+                stable = False
+
+            if stable :
+                pred_time = gw.flight_time_noair(self.side,_,self.ball_speed)
+                self.target_time = now + pred_time + self.fixed_pred_time
+                if self.mode == 0:
+                    target_theta = self.fit.Omega(pred_time+self.fixed_pred_time)
+                else:
+                    target_theta = self.fit.predict(pred_time+self.fixed_pred_time,True)
+                real_theta = self.fit.theta_sign * target_theta
+                target = gw.target_point(self.side,real_theta)
+                yaw_n,pitch_n = gw.aim_at(self.side,target,self.ball_speed,yaw,pitch,3)
+                self.target_yaw,self.target_pitch = yaw_n,pitch_n
+                self.have_target = True
+                upd = VisionUpdate(yaw= yaw_n,pitch=pitch_n,mode = 1,target = target,state = "stack",debug=None,event = "stack")
+            else:
+                upd = VisionUpdate(yaw= yaw_c,pitch=pitch_c,mode=1,target=target,state="STACK",debug=None,event="stack")
+            self.last_update = upd
+            return upd
+        # 这样写的话会有一点点的小问题，在last_upd上
+
+
+
+
+
+            
