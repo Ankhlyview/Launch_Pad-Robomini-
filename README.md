@@ -1,0 +1,202 @@
+# Launch_Pad · DoubleDecouple 风格 EKF / 最小二乘自瞄
+
+位置：`/home/adh-a-a/Gitclone/Launch_Pad`
+
+基于 `Decouple_of_roboVirtual/DoubleDecouple` 的检测/几何/EKF/拟合代码，重新组织的 ROS 2 包。
+**通信层与处理层完全分开**：
+
+```
+ros2_ws/src/robomini_vision/robomini_vision/
+├── detect_of_buff.py       HSV 识别：4 根灯条=pending，2 根=active
+├── geometry_of_world.py    相机/靶面/机关圆/弹道
+├── myEKF.py                EKFofBuff：[theta, a, w, lambda]，K0=2.09
+├── fitting_of_buff.py      最小二乘 / EKF、1 s 初始化、换靶/静止处理
+├── calculate_of_air.py     参考工程的空气阻力弹道（保留）
+├── processing.py           纯处理层：预测、稳定判定、开火/回中状态机
+└── exchange_info.py        只做 ROS 通信：订阅/发布/转发
+```
+
+`exchange_info.py` 里没有检测、EKF、拟合、弹道代码；它只把相机/云台/内参交给
+`processing.RuneProcessor`，再把结果发到 ROS。
+
+---
+
+## 1. 状态机
+
+```
+        ┌──────────────┐
+        │ WAIT / CENTER│◄────────────────────────┐
+        └──────┬───────┘                         │
+               │ 第一次检测到 pending              │
+               ▼                                 │
+      ┌─────────────────┐                        │
+      │ LS_WARMUP /     │                        │
+      │ EKF_INIT /      │                        │
+      │ EKF_SETTLE      │                        │
+      └────────┬────────┘                        │
+               │ 窗口/初始化/收敛完成              │
+               ▼                                 │
+          ┌─────────┐   连续对准 stable_seconds  ┌──────┐
+          │  TRACK  │──────────────────────────►│ FIRE │
+          └────┬────┘                           └──┬───┘
+               │ 失去目标                         │
+               └──────────────► CENTER ◄───────────┘
+```
+
+### 最小二乘（mode=0）
+
+- 用窗口内 `(t, theta)` 直线拟合；
+- **直接预测 `lead_time` 秒后的位姿**（`Omega(lead_time)` → `target_point`）；
+- 云台跟踪该预测点；
+- 连续 `stable_seconds` 满足对准阈值后，输出预测击打位置 + 开火信号（`mode=2`）；
+- 目标丢失：短时丢帧 `lost_grace_seconds` 保持上一指令，超过后回机关中心等待。
+
+### EKF（mode=1）
+
+- **最开始识别到靶时**先收集 `ekf_init_seconds`（默认 1.0 s）角度样本；
+- 用参考 `init_ekf()` 的 a/w/lambda 网格 + 细化得到初值；
+- 已知大机关参数时可用 `ekf_a0`、`ekf_w0` 固定 a/w（例如 `1.0 / 1.95`）；
+- 初始化后再 `ekf_settle_seconds`（默认 1.5 s）收敛；
+- 之后和 LS 一样：预测 `ekf_lead_time` 后的位置 → 跟踪 → 稳定 `stable_seconds` → 开火；
+- **失去目标时 EKF 不停止**：每帧调用 `run_ekf(0.0)` 只做时间更新，云台回中心等待；
+- 重新捕获后继续用原 EKF 状态更新；换靶（72° 跳变）只重锚角度，不重置模型。
+
+---
+
+## 2. 构建 / 运行
+
+```bash
+cd ~/Gitclone/Launch_Pad
+./build.sh
+```
+
+终端 1（仿真）：
+
+```bash
+conda deactivate
+source /opt/ros/jazzy/setup.bash
+source ~/Gitclone/Vision_robomini/robomini_sim/ros2_ws/install/setup.bash
+ros2 launch robomini_sim sim.launch.py
+```
+
+终端 2（自瞄）：
+
+```bash
+conda deactivate
+source /opt/ros/jazzy/setup.bash
+source ~/Gitclone/Vision_robomini/robomini_sim/ros2_ws/install/setup.bash
+cd ~/Gitclone/Launch_Pad
+
+# 最小二乘（默认，fixed/random_fixed 推荐）
+./run.sh mode:=0
+
+# EKF：先切 big，再启动
+ros2 service call /rune/set_mode robomini_interfaces/srv/SetRuneMode "{mode: big, a: 1.0, omega: 1.95}"
+./run.sh mode:=1 ekf_a0:=1.0 ekf_w0:=1.95
+
+# 不确定 a/w 时让 EKF 自己估计
+./run.sh mode:=1
+
+# 只看预测不开火
+./run.sh mode:=0 fire:=false
+```
+
+---
+
+## 3. 参数
+
+`config/params.yaml`（节点名 `robomini_vision`）：
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `side` | blue | blue / red |
+| `mode` | 0 | 0 最小二乘，1 EKF |
+| `ball_speed` | 12.0 | 弹速 |
+| `lead_time` | 0.06 | LS 预测到多少秒后的位姿 |
+| `ekf_lead_time` | 0.20 | EKF 预测到多少秒后 |
+| `ekf_init_seconds` | 1.0 | 首次识别到靶后的 EKF 初始化时长 |
+| `ekf_settle_seconds` | 1.5 | EKF 初始化后的收敛时间 |
+| `stable_seconds` | 0.6 | 连续对准多久才输出开火 |
+| `lost_grace_seconds` | 0.2 | 短时丢帧保持上一指令 |
+| `track_tolerance` | 0.04 | 稳定计时使用的对准阈值 rad |
+| `fire_tolerance` | 0.022 | 开火对准阈值 rad |
+| `window` | 60 | 采样窗口帧数 |
+| `min_length` | 20 | LS 最少样本数 |
+| `ekf_r` | 0.01 | EKF 测角噪声方差 |
+| `ekf_a0` | 0.0 | >0 时固定 a（大机关 1.0） |
+| `ekf_w0` | 0.0 | >0 时固定 w（大机关 1.95） |
+
+launch 覆盖：
+
+```bash
+./run.sh mode:=1 side:=blue fire:=true \
+  ekf_init_seconds:=1.0 ekf_settle_seconds:=1.5 \
+  stable_seconds:=0.6 ekf_a0:=1.0 ekf_w0:=1.95
+```
+
+---
+
+## 4. 接口
+
+订阅：
+
+| 话题 | 类型 |
+|---|---|
+| `/camera/image_raw` | `sensor_msgs/Image`（SensorDataQoS） |
+| `/camera/camera_info` | `sensor_msgs/CameraInfo` |
+| `/gimbal_to_vision` | `robomini_interfaces/GimbalToVision` |
+
+发布：
+
+| 话题 | 类型 | 说明 |
+|---|---|---|
+| `/vision_to_gimbal` | `VisionToGimbal` | `mode=1` 跟踪 / `mode=2` 开火 |
+| `/vision/target_pose` | `PoseStamped` | 预测击打位置（稳定/跟踪时） |
+| `/vision/fire` | `std_msgs/Bool` | 显式开火信号 |
+| `/vision/debug_image` | `Image` | 识别框 + 状态 + EKF 参数 |
+
+调试：
+
+```bash
+ros2 run rqt_image_view rqt_image_view /vision/debug_image
+ros2 topic echo /vision/fire
+ros2 topic echo /vision/target_pose --once
+ros2 topic echo /score --once
+```
+
+---
+
+## 5. 测试
+
+```bash
+cd ros2_ws/src/robomini_vision
+/usr/bin/python3 -m pytest -q
+# 22 passed
+```
+
+覆盖：检测 4/2 根、几何投影/弹道、LS 预测、EKF 1 s 初始化门限、空窗口保护、
+无目标回中心、俯仰轴枪口位置。
+
+---
+
+## 6. 实测
+
+- **LS（mode=0，fixed 起始）**：8 s 内 5 fixed + 1 random_fixed，6 发，`/vision/fire` 正常翻转；
+- **EKF（mode=1，big，a=1.0，ω=1.95，ekf_a0=1.0，ekf_w0=1.95）**：
+  - 1 s 初始化日志正常；
+  - 1.5 s 收敛 + 0.6 s 稳定后输出 FIRE；
+  - 测试中可命中大机关（受检测抖动/换靶影响，建议用 `ekf_a0/w0` 固定已知参数）。
+- 如果 EKF 命中率不理想，优先：
+  1. 确认启动时已经是 big/small；
+  2. 用 `ekf_a0/w0` 给定已知 a/w；
+  3. 调 `ekf_r`、`ekf_settle_seconds`、`track_tolerance`；
+  4. fixed/random_fixed 直接用 `mode=0`。
+
+---
+
+## 7. 注意
+
+- 所有角度 rad、长度 m；`/vision/target_pose` 为世界系，无 TF。
+- `lost_grace_seconds` 内只保持上一指令、不开火；超过后回机关中心。
+- EKF 的 a/w/lambda 在 1 s 窗口内不一定完全可辨；已知大机关参数时用 `ekf_a0/w0` 更稳。
+- 检测是 HSV，实车需重新标定阈值。
