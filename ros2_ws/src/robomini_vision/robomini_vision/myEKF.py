@@ -26,7 +26,15 @@ class EKFofBuff:
     def __init__(self, R=1e-4, q=1e-8):
         self.H = np.array([1.0, 0.0, 0.0, 0.0])   # 一维量测，用一维向量即可
         self.R = float(R)                         # 测角噪声方差
-        self.Q = np.diag([q, q, q, q])            # 过程噪声（每秒）
+        # q 可以是标量（四个状态相同），也可以是 [theta, a, w, lambda] 的
+        # 每秒过程噪声方差。a/w/lambda 是慢变量，应比 theta 小。
+        if np.isscalar(q):
+            q_diag = [float(q)] * 4
+        else:
+            q_diag = [float(v) for v in q]
+            if len(q_diag) != 4:
+                raise ValueError("q must be a scalar or a 4-vector")
+        self.Q = np.diag(q_diag)
         self.K0 = K0
         self.I = np.eye(4)
         # 兼容旧字段

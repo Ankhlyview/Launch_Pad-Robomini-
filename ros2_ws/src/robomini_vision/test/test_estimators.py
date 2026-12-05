@@ -74,3 +74,40 @@ def test_ekf_update_runs():
     assert X.shape == (4,)
     assert P.shape == (4, 4)
     assert np.all(np.linalg.eigvals(P) > -1e-12)
+
+
+def test_big_rune_never_uses_static_mode(monkeypatch):
+    from collections import deque
+
+    fit = Fitting(None, mode=1, rune_mode="big", init_seconds=2.5)
+    fit.ekf_ready = True
+    fit.X = np.array([0.0, 1.0, 1.95, 0.0])
+    fit.P = np.eye(4)
+    fit.now = 1.0
+    fit.window_theta = deque([0.0, 0.001, 0.002])
+    fit.window_time = deque([0.0, 0.016, 0.032])
+    called = []
+    monkeypatch.setattr(fit, "run_ekf", lambda delta: called.append(delta) or 0.123)
+    assert fit.predict(0.1) == pytest.approx(0.123)
+    assert called == [0.1]
+    assert fit.static_mode is False
+
+
+def test_clip_a_w_updates_covariance():
+    fit = Fitting(None, mode=1)
+    fit.X = np.array([0.0, 1.2, 1.7, 0.0])
+    fit.P = np.eye(4)
+    assert fit._clip_ekf_state() is True
+    assert fit.X[1] == pytest.approx(1.045)
+    assert fit.X[2] == pytest.approx(1.884)
+    assert fit.P[1, 0] == 0.0
+    assert fit.P[2, 3] == 0.0
+    assert fit.P[1, 1] > 0.0
+
+
+def test_default_init_seconds_is_2_5_and_q_is_split():
+    fit = Fitting(None, mode=1)
+    assert fit.init_seconds == pytest.approx(2.5)
+    assert fit.rune_mode == "big"
+    q = np.diag(fit.EKF.Q)
+    assert q[0] > q[1] > q[2]

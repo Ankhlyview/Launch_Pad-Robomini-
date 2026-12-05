@@ -154,7 +154,8 @@ def main(args=None):
     node.declare_parameter("ball_speed", 12.0)
     node.declare_parameter("lead_time", 0.06)         # LS prediction horizon
     node.declare_parameter("ekf_lead_time", 0.20)     # EKF prediction horizon
-    node.declare_parameter("ekf_init_seconds", 1.0)   # accurate initial state
+    node.declare_parameter("ekf_init_seconds", 2.5)   # accurate initial state
+    node.declare_parameter("rune_mode", "big")        # fixed/random_fixed/small/big
     node.declare_parameter("ekf_settle_seconds", 1.5) # converge before firing
     node.declare_parameter("stable_seconds", 0.6)     # keep aligned this long
     node.declare_parameter("lost_grace_seconds", 0.2) # brief dropouts keep the last command
@@ -166,6 +167,10 @@ def main(args=None):
     node.declare_parameter("ekf_r", 0.01)
     node.declare_parameter("ekf_a0", 0.0)             # >0: known big-rune amplitude
     node.declare_parameter("ekf_w0", 0.0)             # >0: known big-rune omega
+    node.declare_parameter("ekf_q_theta", 1e-6)
+    node.declare_parameter("ekf_q_a", 1e-8)
+    node.declare_parameter("ekf_q_w", 1e-10)
+    node.declare_parameter("ekf_q_lambda", 1e-8)
     node.declare_parameter("alpha", 0.6)              # target_yaw/pitch smoothing
     node.declare_parameter("fixed_pred_time", 0.1)    # extra lock lead (s)
     node.declare_parameter("debug_image", True)
@@ -195,6 +200,11 @@ def main(args=None):
         ekf_r=float(node.get_parameter("ekf_r").value),
         ekf_a0=float(node.get_parameter("ekf_a0").value),
         ekf_w0=float(node.get_parameter("ekf_w0").value),
+        rune_mode=str(node.get_parameter("rune_mode").value),
+        ekf_q_theta=float(node.get_parameter("ekf_q_theta").value),
+        ekf_q_a=float(node.get_parameter("ekf_q_a").value),
+        ekf_q_w=float(node.get_parameter("ekf_q_w").value),
+        ekf_q_lambda=float(node.get_parameter("ekf_q_lambda").value),
         alpha=float(node.get_parameter("alpha").value),
         fixed_pred_time=float(node.get_parameter("fixed_pred_time").value),
         debug=bool(node.get_parameter("debug_image").value),
@@ -214,7 +224,8 @@ def main(args=None):
 
     node.get_logger().info(
         f"communication layer ready: side={side} mode={'EKF' if mode else 'LS'} "
-        f"stable={processor.stable_seconds:.2f}s fire={processor.fire_enabled}")
+        f"rune_mode={processor.rune_mode} stable={processor.stable_seconds:.2f}s "
+        f"fire={processor.fire_enabled}")
 
     try:
         while rclpy.ok():

@@ -10,7 +10,7 @@ ros2_ws/src/robomini_vision/robomini_vision/
 ├── detect_of_buff.py       HSV 识别：4 根灯条=pending，2 根=active
 ├── geometry_of_world.py    相机/靶面/机关圆/弹道
 ├── myEKF.py                EKFofBuff：[theta, a, w, lambda]，K0=2.09
-├── fitting_of_buff.py      最小二乘 / EKF、1 s 初始化、换靶/静止处理
+├── fitting_of_buff.py      最小二乘 / EKF、2.5 s 初始化、换靶/静止处理
 ├── calculate_of_air.py     参考工程的空气阻力弹道（保留）
 ├── processing.py           纯处理层：预测、稳定判定、开火/回中状态机
 └── exchange_info.py        只做 ROS 通信：订阅/发布/转发
@@ -63,13 +63,17 @@ ros2_ws/src/robomini_vision/robomini_vision/
 
 ### EKF（mode=1）
 
-- **最开始识别到靶时**先收集 `ekf_init_seconds`（默认 1.0 s）角度样本；
+- **最开始识别到靶时**先收集 `ekf_init_seconds`（默认 2.5 s）角度样本；
 - 用参考 `init_ekf()` 的 a/w/lambda 网格 + 细化得到初值；
 - 已知大机关参数时可用 `ekf_a0`、`ekf_w0` 固定 a/w（例如 `1.0 / 1.95`）；
 - 初始化后再 `ekf_settle_seconds`（默认 1.5 s）收敛；
 - 之后和 LS 一样：预测 `ekf_lead_time` 后的位置 → 跟踪 → 稳定 `stable_seconds` → 开火；
 - **失去目标时 EKF 不停止**：每帧调用 `run_ekf(0.0)` 只做时间更新，云台回中心等待；
-- 重新捕获后继续用原 EKF 状态更新；换靶（72° 跳变）只重锚角度，不重置模型。
+- 重新捕获后继续用原 EKF 状态更新；换靶（72° 跳变）只重锚角度，不重置模型；
+- **初始化期间换靶会清空采样并重新计 2.5 s**，避免混入两块靶；
+- `rune_mode=small/big` 时禁用 `static_mode`，低速段 EKF 仍然正常更新；
+- P 由本次积分模型拟合的 Jacobian/残差计算，Q 按 `theta/a/w/lambda` 分开设置；
+- `a/w` 被裁剪到边界时同步修正 P，不会“状态被裁、协方差仍以为很确定”。
 
 ---
 
@@ -124,7 +128,7 @@ ros2 service call /rune/set_mode robomini_interfaces/srv/SetRuneMode "{mode: big
 | `ball_speed` | 12.0 | 弹速 |
 | `lead_time` | 0.06 | LS 预测到多少秒后的位姿 |
 | `ekf_lead_time` | 0.20 | EKF 预测到多少秒后 |
-| `ekf_init_seconds` | 1.0 | 首次识别到靶后的 EKF 初始化时长 |
+| `ekf_init_seconds` | 2.5 | 首次识别到靶后的 EKF 初始化时长；中途换靶会重新计时 |
 | `ekf_settle_seconds` | 1.5 | EKF 初始化后的收敛时间 |
 | `stable_seconds` | 0.6 | 连续对准多久才输出开火 |
 | `lost_grace_seconds` | 0.2 | 短时丢帧保持上一指令 |
@@ -135,6 +139,11 @@ ros2 service call /rune/set_mode robomini_interfaces/srv/SetRuneMode "{mode: big
 | `ekf_r` | 0.01 | EKF 测角噪声方差 |
 | `ekf_a0` | 0.0 | >0 时固定 a（大机关 1.0） |
 | `ekf_w0` | 0.0 | >0 时固定 w（大机关 1.95） |
+| `rune_mode` | big | fixed/random_fixed/small/big；big/small 禁用 static_mode |
+| `ekf_q_theta` | 1e-6 | theta 每秒过程噪声方差 |
+| `ekf_q_a` | 1e-8 | a 每秒过程噪声方差 |
+| `ekf_q_w` | 1e-10 | w 每秒过程噪声方差 |
+| `ekf_q_lambda` | 1e-8 | lambda 每秒过程噪声方差 |
 | `alpha` | 0.6 | 锁定角的平滑系数 |
 | `fixed_pred_time` | 0.1 | 锁定未来击打时刻的附加提前量 s |
 | `debug_compare` | false | 与 `/rune/state` 对比（仅诊断） |
@@ -143,7 +152,7 @@ launch 覆盖：
 
 ```bash
 ./run.sh mode:=1 side:=blue fire:=true \
-  ekf_init_seconds:=1.0 ekf_settle_seconds:=1.5 \
+  ekf_init_seconds:=2.5 ekf_settle_seconds:=1.5 \
   stable_seconds:=0.6 ekf_a0:=1.0 ekf_w0:=1.95
 ```
 
@@ -184,11 +193,11 @@ ros2 topic echo /score --once
 ```bash
 cd ros2_ws/src/robomini_vision
 /usr/bin/python3 -m pytest -q
-# 23 passed
+# 26 passed
 ```
 
-覆盖：检测 4/2 根、几何投影/弹道、LS 预测、EKF 1 s 初始化门限、空窗口保护、
-无目标回中心、俯仰轴枪口位置。
+覆盖：检测 4/2 根、几何投影/弹道、LS 预测、EKF 2.5 s 初始化门限、空窗口保护、
+无目标回中心、俯仰轴枪口位置、big/small 禁用 static、裁剪 P 同步。
 
 ---
 
@@ -196,7 +205,7 @@ cd ros2_ws/src/robomini_vision
 
 - **LS（mode=0，fixed 起始）**：8 s 内 5 fixed + 1 random_fixed，6 发，`/vision/fire` 正常翻转；
 - **EKF（mode=1，big，a=1.0，ω=1.95，ekf_a0=1.0，ekf_w0=1.95）**：
-  - 1 s 初始化日志正常；
+  - 2.5 s 初始化日志正常；
   - 1.5 s 收敛 + 0.6 s 稳定后输出 FIRE；
   - 测试中可命中大机关（受检测抖动/换靶影响，建议用 `ekf_a0/w0` 固定已知参数）。
 - 如果 EKF 命中率不理想，优先：
@@ -211,5 +220,5 @@ cd ros2_ws/src/robomini_vision
 
 - 所有角度 rad、长度 m；`/vision/target_pose` 为世界系，无 TF。
 - `lost_grace_seconds` 内只保持上一指令、不开火；超过后回机关中心。
-- EKF 的 a/w/lambda 在 1 s 窗口内不一定完全可辨；已知大机关参数时用 `ekf_a0/w0` 更稳。
+- EKF 的 a/w/lambda 在短窗口内不一定完全可辨；已知大机关参数时用 `ekf_a0/w0` 更稳。
 - 检测是 HSV，实车需重新标定阈值。

@@ -52,7 +52,7 @@ class RuneProcessor:
         ball_speed: float = 12.0,
         lead_ls: float = 0.06,
         lead_ekf: float = 0.20,
-        ekf_init_seconds: float = 1.0,
+        ekf_init_seconds: float = 2.5,
         ekf_settle_seconds: float = 1.5,
         stable_seconds: float = 0.6,
         lost_grace_seconds: float = 0.2,
@@ -64,6 +64,11 @@ class RuneProcessor:
         ekf_r: float = 1e-2,
         ekf_a0: float = 0.0,
         ekf_w0: float = 0.0,
+        rune_mode: str = "big",
+        ekf_q_theta: float = 1e-6,
+        ekf_q_a: float = 1e-8,
+        ekf_q_w: float = 1e-10,
+        ekf_q_lambda: float = 1e-8,
         alpha: float = 0.6,
         fixed_pred_time: float = 0.1,
         debug: bool = True,
@@ -74,6 +79,7 @@ class RuneProcessor:
         self.lead_ls = float(lead_ls)
         self.lead_ekf = float(lead_ekf)
         self.ekf_init_seconds = float(ekf_init_seconds)
+        self.rune_mode = str(rune_mode).lower()
         self.ekf_settle_seconds = float(ekf_settle_seconds)
         self.stable_seconds = float(stable_seconds)
         self.lost_grace_seconds = float(lost_grace_seconds)
@@ -92,6 +98,9 @@ class RuneProcessor:
             ekf_r=float(ekf_r),
             ekf_a0=float(ekf_a0) if float(ekf_a0) > 0 else None,
             ekf_w0=float(ekf_w0) if float(ekf_w0) > 0 else None,
+            rune_mode=self.rune_mode,
+            ekf_q=(float(ekf_q_theta), float(ekf_q_a),
+                   float(ekf_q_w), float(ekf_q_lambda)),
         )
 
         self.stable_since = None

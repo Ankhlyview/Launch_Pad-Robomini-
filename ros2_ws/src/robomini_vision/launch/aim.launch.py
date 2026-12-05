@@ -34,6 +34,11 @@ def generate_launch_description():
     track_tol = LaunchConfiguration("track_tolerance")
     alpha = LaunchConfiguration("alpha")
     fixed_pred = LaunchConfiguration("fixed_pred_time")
+    rune_mode = LaunchConfiguration("rune_mode")
+    q_theta = LaunchConfiguration("ekf_q_theta")
+    q_a = LaunchConfiguration("ekf_q_a")
+    q_w = LaunchConfiguration("ekf_q_w")
+    q_lambda = LaunchConfiguration("ekf_q_lambda")
     debug_compare = LaunchConfiguration("debug_compare")
 
     return LaunchDescription([
@@ -45,7 +50,7 @@ def generate_launch_description():
                               description="LS prediction horizon (s)"),
         DeclareLaunchArgument("ekf_lead_time", default_value="0.20",
                               description="EKF prediction horizon (s)"),
-        DeclareLaunchArgument("ekf_init_seconds", default_value="1.0"),
+        DeclareLaunchArgument("ekf_init_seconds", default_value="2.5"),
         DeclareLaunchArgument("ekf_settle_seconds", default_value="1.5"),
         DeclareLaunchArgument("stable_seconds", default_value="0.6"),
         DeclareLaunchArgument("debug_image", default_value="true"),
@@ -56,6 +61,11 @@ def generate_launch_description():
         DeclareLaunchArgument("debug_compare", default_value="false"),
         DeclareLaunchArgument("ekf_a0", default_value="0.0",
                               description="known EKF amplitude (0 = estimate)"),
+        DeclareLaunchArgument("rune_mode", default_value="big"),
+        DeclareLaunchArgument("ekf_q_theta", default_value="0.000001"),
+        DeclareLaunchArgument("ekf_q_a", default_value="0.00000001"),
+        DeclareLaunchArgument("ekf_q_w", default_value="0.0000000001"),
+        DeclareLaunchArgument("ekf_q_lambda", default_value="0.00000001"),
         DeclareLaunchArgument("ekf_w0", default_value="0.0",
                               description="known EKF omega (0 = estimate)"),
         Node(
@@ -77,6 +87,11 @@ def generate_launch_description():
                     "debug_image": ParameterValue(debug, value_type=bool),
                     "ekf_a0": ParameterValue(ekf_a0, value_type=float),
                     "ekf_w0": ParameterValue(ekf_w0, value_type=float),
+                    "rune_mode": rune_mode,
+                    "ekf_q_theta": ParameterValue(q_theta, value_type=float),
+                    "ekf_q_a": ParameterValue(q_a, value_type=float),
+                    "ekf_q_w": ParameterValue(q_w, value_type=float),
+                    "ekf_q_lambda": ParameterValue(q_lambda, value_type=float),
                     "lost_grace_seconds": ParameterValue(lost_grace, value_type=float),
                     "track_tolerance": ParameterValue(track_tol, value_type=float),
                     "alpha": ParameterValue(alpha, value_type=float),

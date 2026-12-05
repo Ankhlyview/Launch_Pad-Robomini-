@@ -7,7 +7,7 @@ robomini_vision:
     lead_time: 0.06          # LS：直接预测到 0.06 s 后的位姿
     ekf_lead_time: 0.20      # EKF：预测到 0.20 s 后（约飞行时间）
 
-    ekf_init_seconds: 1.0    # 第一次识别到靶后的 EKF 初始化时长
+    ekf_init_seconds: 2.5    # 第一次识别到靶后的 EKF 初始化时长
     ekf_settle_seconds: 1.5  # EKF 初始化后的收敛时间
     stable_seconds: 0.6      # 连续对准多久才输出开火
     lost_grace_seconds: 0.2  # 短时丢帧保持上一指令
@@ -17,6 +17,11 @@ robomini_vision:
     ekf_r: 0.01
     ekf_a0: 0.0              # >0 时用已知 a（大机关 1.0）
     ekf_w0: 0.0              # >0 时用已知 w（大机关 1.95）
+    rune_mode: big            # fixed/random_fixed/small/big；big/small 禁用 static_mode
+    ekf_q_theta: 0.000001
+    ekf_q_a: 0.00000001
+    ekf_q_w: 0.0000000001
+    ekf_q_lambda: 0.00000001
     alpha: 0.6               # target_yaw/pitch 平滑系数
     fixed_pred_time: 0.1     # 锁定击打时刻的额外提前量 s
 
