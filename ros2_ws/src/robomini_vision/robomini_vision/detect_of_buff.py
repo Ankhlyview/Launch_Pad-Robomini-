@@ -10,8 +10,6 @@ team_hsv = {
 
 
 class Bar:
-
-
     def __init__(self, center_x, center_y, area):
         self.center_x = float(center_x)
         self.center_y = float(center_y)

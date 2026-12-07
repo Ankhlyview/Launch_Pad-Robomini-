@@ -21,6 +21,49 @@ ros2_ws/src/robomini_vision/robomini_vision/
 
 ---
 
+
+---
+
+## 独立靶识别包 `rune_detector`
+
+`ros2_ws/src/rune_detector` 是新增的独立识别包，支持两种输入：
+
+### ROS 图像话题
+
+```bash
+./detect.sh
+# 或
+ros2 launch rune_detector detector.launch.py input_mode:=ros image_topic:=/camera/image_raw
+```
+
+### 本地图片 / 目录
+
+```bash
+./detect.sh input_mode:=file image_path:=/path/to/image.png
+./detect.sh input_mode:=file image_path:=/path/to/images
+```
+
+显示识别结果：
+
+```bash
+# 默认 show_window:=true 会弹 OpenCV 窗口；无显示器时关闭
+./detect.sh input_mode:=file image_path:=/path/to/images \
+  show_window:=false save_dir:=/tmp/rune_out
+
+# ROS 话题查看
+ros2 run rqt_image_view rqt_image_view /rune/detection/debug_image
+```
+
+输出：
+
+| 话题 | 类型 |
+|---|---|
+| `/rune/detections` | `vision_msgs/Detection2DArray` |
+| `/rune/detection/debug_image` | `sensor_msgs/Image` |
+
+包内说明见 [rune_detector/README.md](/home/adh-a-a/Gitclone/Launch_Pad/ros2_ws/src/rune_detector/README.md)。
+
+
 ## 1. 状态机
 
 ```
