@@ -40,6 +40,8 @@ def generate_launch_description():
     q_w = LaunchConfiguration("ekf_q_w")
     q_lambda = LaunchConfiguration("ekf_q_lambda")
     debug_compare = LaunchConfiguration("debug_compare")
+    record_csv = LaunchConfiguration("record_csv")
+    record_path = LaunchConfiguration("record_path")
 
     return LaunchDescription([
         DeclareLaunchArgument("side", default_value="blue"),
@@ -59,6 +61,8 @@ def generate_launch_description():
         DeclareLaunchArgument("alpha", default_value="0.6"),
         DeclareLaunchArgument("fixed_pred_time", default_value="0.1"),
         DeclareLaunchArgument("debug_compare", default_value="false"),
+        DeclareLaunchArgument("record_csv", default_value="false"),
+        DeclareLaunchArgument("record_path", default_value="/tmp/rune_angles.csv"),
         DeclareLaunchArgument("ekf_a0", default_value="0.0",
                               description="known EKF amplitude (0 = estimate)"),
         DeclareLaunchArgument("rune_mode", default_value="big"),
@@ -97,6 +101,8 @@ def generate_launch_description():
                     "alpha": ParameterValue(alpha, value_type=float),
                     "fixed_pred_time": ParameterValue(fixed_pred, value_type=float),
                     "debug_compare": ParameterValue(debug_compare, value_type=bool),
+                    "record_csv": ParameterValue(record_csv, value_type=bool),
+                    "record_path": record_path,
                 },
             ],
         ),

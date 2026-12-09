@@ -190,6 +190,8 @@ ros2 service call /rune/set_mode robomini_interfaces/srv/SetRuneMode "{mode: big
 | `alpha` | 0.6 | 锁定角的平滑系数 |
 | `fixed_pred_time` | 0.1 | 锁定未来击打时刻的附加提前量 s |
 | `debug_compare` | false | 与 `/rune/state` 对比（仅诊断） |
+| `record_csv` | false | 逐帧记录角度到 CSV |
+| `record_path` | `/tmp/rune_angles.csv` | CSV 输出路径 |
 
 launch 覆盖：
 
@@ -198,6 +200,55 @@ launch 覆盖：
   ekf_init_seconds:=2.5 ekf_settle_seconds:=1.5 \
   stable_seconds:=0.6 ekf_a0:=1.0 ekf_w0:=1.95
 ```
+
+---
+
+## 3.1 角度记录 / 画图
+
+运行节点时打开 CSV 记录：
+
+```bash
+./run.sh mode:=1 record_csv:=true record_path:=/tmp/rune_angles.csv
+```
+
+默认逐帧写入并 flush，运行过程中可以直接查看：
+
+```bash
+tail -f /tmp/rune_angles.csv
+```
+
+CSV 列包含：
+
+- `gt_theta`：`/rune/state` 当前 pending 靶真值角
+- `obs_theta`：摄像头检测得到的观测角
+- `pred_now`：当前时刻模型预测角
+- `pred_theta`：处理器输出的跟踪/锁定预测角
+- `err_obs` / `err_pred_now` / `err_pred_theta`：相对真值的 wrapped 误差
+- `state`、`horizon`、`fire`、`visible`
+- EKF 的 `ekf_a`、`ekf_w`、`ekf_lambda`
+- `gt_age`：真值相对当前帧的延迟
+
+画图：
+
+```bash
+# 保存 PNG
+python3 -m robomini_vision.plot_angles /tmp/rune_angles.csv --save /tmp/rune_angles.png
+
+# 弹窗显示
+python3 -m robomini_vision.plot_angles /tmp/rune_angles.csv --show
+```
+
+也可以在 ROS 环境里直接使用安装后的入口：
+
+```bash
+ros2 run robomini_vision plot_angles /tmp/rune_angles.csv --save /tmp/rune_angles.png
+```
+
+注意：
+
+- `gt_theta` 来自仿真 `/rune/state`，实车没有这个真值；
+- 记录的是最新一帧 `/rune/state`，需要更严格的时间对齐时，用 `gt_age` 和 `image_stamp_*` 筛选；
+- `pred_theta` 是处理器输出角，可能在 `STACK/FIRE` 阶段代表未来命中时刻，不能直接等同于当前观测角；`pred_now` 才是当前时刻模型角。
 
 ---
 

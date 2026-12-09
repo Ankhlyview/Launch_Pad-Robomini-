@@ -31,3 +31,5 @@ robomini_vision:
     debug_image: true
     debug_rate: 10.0
     debug_compare: false     # 与 /rune/state 比较（仅诊断）
+    record_csv: false        # 逐帧记录角度到 CSV
+    record_path: /tmp/rune_angles.csv

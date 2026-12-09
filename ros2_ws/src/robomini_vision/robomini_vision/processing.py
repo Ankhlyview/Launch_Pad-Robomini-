@@ -40,6 +40,10 @@ class VisionUpdate:
     state: str
     debug: Optional[np.ndarray]
     event: Optional[str] = None
+    # 诊断记录用：当前量测角、当前时刻模型预测角、预测提前量
+    obs_theta: Optional[float] = None
+    pred_now: Optional[float] = None
+    horizon: Optional[float] = None
 
 
 class RuneProcessor:
@@ -158,6 +162,29 @@ class RuneProcessor:
         self.target_yaw = None
         self.target_pitch = None
 
+    def _obs_theta(self):
+        if self.fit.have_z == 1 and self.fit.Z is not None:
+            return float(self.fit.theta_sign * self.fit.Z)
+        return None
+
+    def _pred_now(self):
+        """当前时刻的模型预测角（不推进 EKF 状态）。"""
+        if not self.fit.window_theta:
+            return None
+        if self.mode == 0:
+            val = self.fit.Omega(0.0)
+            return None if val is None else float(self.fit.theta_sign * val)
+        if not self.fit.ekf_ready:
+            return None
+        val = self.fit.predict(0.0, True)
+        return None if val is None else float(self.fit.theta_sign * val)
+
+    def _annotate(self, upd, horizon=None):
+        upd.obs_theta = self._obs_theta()
+        upd.pred_now = self._pred_now()
+        upd.horizon = None if horizon is None else float(horizon)
+        return upd
+
     def _center_update(self, image, blades, yaw, pitch, state):
         yaw_c, pitch_c = gw.aim_at(
             self.side, self._center_target(), self.ball_speed, yaw, pitch, 3)
@@ -166,8 +193,8 @@ class RuneProcessor:
             target=None, theta=None, quat=None, state=state,
             debug=self._draw(image, blades, state) if self.debug_enabled else None,
             event=self._event(state))
-        self.last_update = upd
-        return upd
+        self.last_update = self._annotate(upd)
+        return self.last_update
 
     # ------------------------------------------------------------------
     # main entry
@@ -291,6 +318,7 @@ class RuneProcessor:
                 state=state,
                 debug=self._draw(image, blades, state) if self.debug_enabled else None,
                 event=self._event(state))
+            upd = self._annotate(upd, horizon=horizon)
         else:
             # 用户手写逻辑：alpha 平滑，慢慢把锁定角修正到最新预测
             self.target_yaw = self.alpha * yaw_n + (1.0 - self.alpha) * self.target_yaw
@@ -303,6 +331,7 @@ class RuneProcessor:
                 state=state,
                 debug=self._draw(image, blades, state) if self.debug_enabled else None,
                 event=self._event(state))
+            upd = self._annotate(upd, horizon=horizon)
         self.last_update = upd
         return upd
 
@@ -360,8 +389,9 @@ class RuneProcessor:
                 state=state,
                 debug=self._draw(image, blades, state) if self.debug_enabled else None,
                 event=self._event(state))
-            self.last_update = upd
-            return upd
+            lead = self.lead_ls if self.mode == 0 else self.lead_ekf
+            self.last_update = self._annotate(upd, horizon=lead)
+            return self.last_update
 
         # ---- 稳定：锁定一个未来时刻 target_time ----
         flight = gw.flight_time_noair(self.side, target, self.ball_speed)
@@ -389,5 +419,5 @@ class RuneProcessor:
             state=state,
             debug=self._draw(image, blades, state) if self.debug_enabled else None,
             event=self._event(state))
-        self.last_update = upd
-        return upd
+        self.last_update = self._annotate(upd, horizon=pred_time)
+        return self.last_update

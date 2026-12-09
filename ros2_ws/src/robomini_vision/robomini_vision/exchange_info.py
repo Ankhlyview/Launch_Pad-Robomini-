@@ -15,6 +15,7 @@ detector/geometry/EKF/fitting files stay in their own modules.
 
 from __future__ import annotations
 
+import math
 import time
 
 import rclpy
@@ -27,6 +28,7 @@ from std_msgs.msg import Bool
 from robomini_interfaces.msg import GimbalToVision, VisionToGimbal, RuneState
 
 from .processing import RuneProcessor
+from .angle_recorder import AngleRecorder
 
 TOPIC_IMAGE = "/camera/image_raw"
 TOPIC_CAMERA_INFO = "/camera/camera_info"
@@ -176,6 +178,8 @@ def main(args=None):
     node.declare_parameter("debug_image", True)
     node.declare_parameter("debug_rate", 10.0)
     node.declare_parameter("debug_compare", False)
+    node.declare_parameter("record_csv", False)       # write angle diagnostics CSV
+    node.declare_parameter("record_path", "/tmp/rune_angles.csv")
 
     side = str(node.get_parameter("side").value)
     mode = int(node.get_parameter("mode").value)
@@ -212,14 +216,30 @@ def main(args=None):
     bridge = VisionRosBridge(node, processor,
                              debug_rate=float(node.get_parameter("debug_rate").value))
 
+    record_enabled = bool(node.get_parameter("record_csv").value)
+    recorder = None
+    if record_enabled:
+        record_path = str(node.get_parameter("record_path").value).strip()
+        if not record_path:
+            record_path = "/tmp/rune_angles.csv"
+        recorder = AngleRecorder(record_path)
+        node.get_logger().info(f"angle CSV: {recorder.path}")
+
     gt = {}
 
     def on_rune(msg):
-        if 1 in list(msg.target_states):
-            idx = list(msg.target_states).index(1)
+        states = list(msg.target_states)
+        if 1 in states:
+            idx = states.index(1)
             gt["theta"] = float(msg.target_angles[idx])
+        else:
+            gt["theta"] = None
+        gt["stamp_sec"] = int(msg.stamp.sec)
+        gt["stamp_nsec"] = int(msg.stamp.nanosec)
+        gt["mode"] = str(msg.mode)
+        gt["wall"] = time.time()
 
-    if bool(node.get_parameter("debug_compare").value):
+    if bool(node.get_parameter("debug_compare").value) or record_enabled:
         node.create_subscription(RuneState, "/rune/state", on_rune, 10)
 
     node.get_logger().info(
@@ -237,16 +257,55 @@ def main(args=None):
             update = processor.update(image, bridge.k, bridge.yaw, bridge.pitch)
             if update is None:
                 continue
-            if bool(node.get_parameter("debug_compare").value) and "theta" in gt and update.theta is not None:
+            if bool(node.get_parameter("debug_compare").value) and gt.get("theta") is not None and update.theta is not None:
                 node.get_logger().info(
                     f"pred={update.theta:+.3f} gt={gt['theta']:+.3f} "
                     f"err={update.theta - gt['theta']:+.3f} state={update.state} "
                     f"fire={update.fire}",
                     throttle_duration_sec=0.2)
+
+            if recorder is not None:
+                def _err(a, b):
+                    if a is None or b is None:
+                        return None
+                    return (float(a) - float(b) + math.pi) % (2.0 * math.pi) - math.pi
+
+                gt_theta = gt.get("theta")
+                obs = update.obs_theta
+                pred_now = update.pred_now
+                pred = update.theta
+                X = processor.fit.X
+                recorder.write(
+                    wall_time=time.time(),
+                    image_stamp_sec=int(header.stamp.sec),
+                    image_stamp_nsec=int(header.stamp.nanosec),
+                    gt_stamp_sec=gt.get("stamp_sec"),
+                    gt_stamp_nsec=gt.get("stamp_nsec"),
+                    gt_age=(time.time() - gt["wall"]) if "wall" in gt else None,
+                    control_mode="EKF" if processor.mode == 1 else "LS",
+                    rune_mode=processor.rune_mode,
+                    state=update.state,
+                    gt_rune_mode=gt.get("mode"),
+                    gt_theta=gt_theta,
+                    obs_theta=obs,
+                    pred_now=pred_now,
+                    pred_theta=pred,
+                    err_obs=_err(obs, gt_theta),
+                    err_pred_now=_err(pred_now, gt_theta),
+                    err_pred_theta=_err(pred, gt_theta),
+                    horizon=update.horizon,
+                    fire=update.fire,
+                    visible=1 if obs is not None else 0,
+                    ekf_a=None if X is None else float(X[1]),
+                    ekf_w=None if X is None else float(X[2]),
+                    ekf_lambda=None if X is None else float(X[3]),
+                )
             bridge.publish(update, header, time.monotonic())
     except KeyboardInterrupt:
         pass
     finally:
+        if recorder is not None:
+            recorder.close()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

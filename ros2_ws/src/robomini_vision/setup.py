@@ -26,6 +26,7 @@ setup(
         "console_scripts": [
             "aim_node = robomini_vision.exchange_info:main",
             "exchange_info = robomini_vision.exchange_info:main",
+            "plot_angles = robomini_vision.plot_angles:main",
         ],
     },
 )
