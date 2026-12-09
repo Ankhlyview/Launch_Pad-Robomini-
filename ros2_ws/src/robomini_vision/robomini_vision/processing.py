@@ -2,16 +2,17 @@
 
 通信代码在 ``exchange_info.py``，这里不导入 ROS。
 
-用户要求的状态机（保留原手写逻辑）：
+当前逻辑是“运动预瞄准”：
 
-1. 目标出现 -> 跟踪；
-2. 稳定 ``stable_seconds`` 后，锁定一个“未来击打时刻” ``target_time``，
-   计算该时刻的预测位置 ``target`` 和 ``target_yaw / target_pitch``；
-3. 之后每帧都用同一个 ``target_time`` 重新预测一次：
-   - 若新预测与锁定值足够接近 -> FIRE；
-   - 否则用 ``alpha`` 慢慢修正锁定值，继续 STACK；
-4. 目标丢失 -> 回机关中心等待；EKF 不停止，只做时间更新；
-5. 换靶 72° 跳变 -> 清空锁定状态并回中心，等新靶稳定后再锁。
+1. 目标出现 -> TRACK；
+2. 连续对准 stable_seconds 后进入运动预瞄 STACK；
+3. 之后每帧重算“当前预测 + 飞行时间”的未来命中点，云台持续跟踪；
+4. 连续对准未来命中点 stable_seconds -> FIRE；
+5. 偏离则清零预瞄稳定计时；
+6. 目标丢失 -> 回机关中心；EKF 不停止，只做时间更新；
+7. 换靶 72° 跳变 -> 清空预瞄状态并回中心，等新靶稳定后重新预瞄；
+8. 换靶后 target_timeout_seconds 内没有 FIRE -> WAIT_NEXT_TARGET，
+   云台回中心但 EKF 继续运行，等下一次换靶重新开始。
 """
 
 from __future__ import annotations
@@ -73,8 +74,9 @@ class RuneProcessor:
         ekf_q_a: float = 1e-8,
         ekf_q_w: float = 1e-10,
         ekf_q_lambda: float = 1e-8,
-        alpha: float = 0.6,
         fixed_pred_time: float = 0.1,
+        transpose_time: float = 0.05,
+        target_timeout_seconds: float = 2.8,
         debug: bool = True,
     ) -> None:
         self.side = side
@@ -105,6 +107,7 @@ class RuneProcessor:
             rune_mode=self.rune_mode,
             ekf_q=(float(ekf_q_theta), float(ekf_q_a),
                    float(ekf_q_w), float(ekf_q_lambda)),
+            transpose_time=float(transpose_time),
         )
 
         self.stable_since = None
@@ -114,16 +117,18 @@ class RuneProcessor:
         self.last_seen = None
         self.last_update = None
 
-        # 用户手写逻辑：锁定未来击打时刻/角，alpha 平滑
-        self.target_yaw = None
-        self.target_pitch = None
-        self.target_time = None
+        # 运动预瞄准：稳定后持续跟踪“当前预测 + 飞行时间”的未来命中点
         self.have_target = False
-        self.alpha = float(alpha)
         self.fixed_pred_time = float(fixed_pred_time)
         self.flight_time = None
-        self.is_move_update = True
         self.pred_stable_since = None
+
+        # 每个换靶周期的超时：2.8 s 内没有 FIRE，就等下一次换靶再尝试
+        self.target_timeout_seconds = float(target_timeout_seconds)
+        self.target_start_time = None
+        self.target_has_fired = False
+        self.waiting_next_target = False
+        self.last_obs_theta = None
 
     # ------------------------------------------------------------------
     # helpers
@@ -161,9 +166,54 @@ class RuneProcessor:
 
     def _reset_lock(self):
         self.have_target = False
-        self.target_time = None
-        self.target_yaw = None
-        self.target_pitch = None
+        self.flight_time = None
+        self.pred_stable_since = None
+
+    def _reset_attempt(self):
+        self._reset_lock()
+        self.stable_since = None
+        self.last_theta = None
+        self.target_start_time = None
+        self.target_has_fired = False
+        self.waiting_next_target = False
+        self.last_obs_theta = None
+
+    def _start_target_attempt(self, now):
+        # 只清预瞄状态，不重置 EKF：换靶时 EKF 继续运行
+        self._reset_lock()
+        self.stable_since = None
+        self.last_theta = None
+        self.target_start_time = now
+        self.target_has_fired = False
+        self.waiting_next_target = False
+
+    def _target_switched(self, obs_theta):
+        """用当前观测角检测 72° 换靶（而不是用预测角）。"""
+        if obs_theta is None:
+            return False
+        if self.last_obs_theta is None:
+            self.last_obs_theta = float(obs_theta)
+            return False
+        jump = abs(gw.wrap_pi(float(obs_theta) - self.last_obs_theta))
+        self.last_obs_theta = float(obs_theta)
+        return jump > 0.5 * (2.0 * math.pi / 5.0)
+
+    def _target_timed_out(self, now):
+        if not self.fire_enabled or self.target_has_fired:
+            return False
+        if self.target_start_time is None:
+            return False
+        return (now - self.target_start_time) >= self.target_timeout_seconds
+
+    def _waiting_update(self, image, blades, yaw, pitch, now):
+        """超时等待换靶：云台回中心，但 EKF 仍正常更新/预测。"""
+        if self.mode == 1:
+            if self.fit.ekf_ready:
+                self.fit.predict(self.lead_ekf)
+            else:
+                self.fit.try_init_ekf()
+        return self._center_update(image, blades, yaw, pitch,
+                                   "WAIT_NEXT_TARGET")
 
     def _obs_theta(self):
         if self.fit.have_z == 1 and self.fit.Z is not None:
@@ -202,11 +252,11 @@ class RuneProcessor:
     # ------------------------------------------------------------------
     # main entry
     # ------------------------------------------------------------------
-    def update(self, image, k, yaw, pitch):
+    def update(self, image, k, yaw, pitch, stamp=None):
         if image is None or k is None:
             return None
         self.fit.k = np.asarray(k, dtype=float)
-        self.fit.get_value(image, yaw, pitch)
+        self.fit.get_value(image, yaw, pitch, stamp=stamp)
         now = self.fit.now
         blades = self.fit.window_blade[-1] if self.fit.window_blade else []
 
@@ -223,6 +273,9 @@ class RuneProcessor:
             if (self.last_seen is not None
                     and now - self.last_seen <= self.lost_grace_seconds
                     and self.last_update is not None):
+                # 短时丢帧也打断连续预瞄计时，重新捕获后必须重新稳定
+                self.pred_stable_since = None
+                self.stable_since = None
                 upd = VisionUpdate(
                     yaw=self.last_update.yaw, pitch=self.last_update.pitch,
                     mode=1, fire=False, target=None, theta=None, quat=None,
@@ -235,10 +288,24 @@ class RuneProcessor:
             self.stable_since = None
             self.last_theta = None
             self.last_seen = None
-            self._reset_lock()
+            self._reset_attempt()
             return self._center_update(image, blades, yaw, pitch, "LOST->CENTER")
 
         self.last_seen = now
+
+        # 换靶周期管理：从换靶开始计时，2.8 s 没有 FIRE 就等下一次换靶。
+        obs_theta = self._obs_theta()
+        switched = self._target_switched(obs_theta)
+        if switched or self.target_start_time is None:
+            self._start_target_attempt(now)
+
+        if self.waiting_next_target:
+            return self._waiting_update(image, blades, yaw, pitch, now)
+
+        if self._target_timed_out(now):
+            self.waiting_next_target = True
+            self._reset_lock()
+            return self._waiting_update(image, blades, yaw, pitch, now)
 
         # ---------------- EKF: first ekf_init_seconds ----------------
         if self.mode == 1 and not self.fit.ekf_ready:
@@ -251,102 +318,27 @@ class RuneProcessor:
                 return upd
             return self._center_update(image, blades, yaw, pitch, "EKF_INIT")
 
-        # ---------------- locked future impact ----------------
-        if self.have_target and self.target_time is not None and self.target_yaw is not None and self.flight_time is not None:
-            if self.is_move_update is None :
-                return self._locked_update(image, blades, yaw, pitch, now)
-            else:
-                return self._move_update(image,blades,yaw,pitch,now)
+        # ---------------- motion pre-aim ----------------
+        # 稳定后进入持续运动预瞄：每帧按当前预测 + 飞行时间重算未来命中点。
+        if self.have_target and self.flight_time is not None:
+            return self._move_update(image, blades, yaw, pitch, now)
 
         return self._track_update(image, blades, yaw, pitch, now)
 
-    # ------------------------------------------------------------------
-    # 已经锁定 target_time：每帧预测同一未来时刻
-    # ------------------------------------------------------------------
-    def _locked_update(self, image, blades, yaw, pitch, now):
-        dt_target = self.target_time - now
-        if dt_target < -0.30:
-            # 锁定时刻已经过去太久：放弃锁定，重新跟踪。
-            self._reset_lock()
-            self.stable_since = None
-            return self._track_update(image, blades, yaw, pitch, now)
+    def _move_update(self, image, blades, yaw, pitch, now):
+        """运动预瞄准：每帧重算“当前预测 + 飞行时间”的未来命中点。
 
-        # 当前靶角度：用于换靶检测；EKF 这里需要正常 update。
+        这是当前唯一的工作模式：
+        * 云台连续对准未来命中点 stable_seconds 后 FIRE；
+        * 偏离后必须重新累计，不会因为旧稳定计时而立刻开火；
+        * fire_enabled=false 时只输出 STACK，不输出 mode=2。
+        """
         if self.mode == 0:
             theta_model = self.fit.Omega(self.lead_ls)
         else:
             theta_model = self.fit.predict(self.lead_ekf)
         if theta_model is None:
-            return self._center_update(image, blades, yaw, pitch, "WAIT_PREDICTION")
-
-        real_theta = self.fit.theta_sign * float(theta_model)
-        jump = None
-        if self.last_theta is not None:
-            jump = abs(gw.wrap_pi(real_theta - self.last_theta))
-        self.last_theta = real_theta
-        if jump is not None and jump > 0.5 * (2.0 * math.pi / 5.0):
-            self._reset_lock()
-            self.stable_since = None
-            return self._center_update(image, blades, yaw, pitch, "LOST->CENTER")
-
-        horizon = max(0.0, dt_target)
-        if self.mode == 0:
-            theta_target = self.fit.Omega(horizon)
-        else:
-            # is_only=True：只按 EKF 模型预测，不影响正常滤波
-            theta_target = self.fit.predict(horizon, True)
-        if theta_target is None:
-            theta_target = theta_model
-
-        real_target = self.fit.theta_sign * float(theta_target)
-        target = gw.target_point(self.side, real_target)
-        yaw_n, pitch_n = gw.aim_at(self.side, target, self.ball_speed,
-                                   yaw, pitch, 3)
-
-        err_yaw = abs(gw.wrap_pi(yaw_n - self.target_yaw))
-        err_pitch = abs(pitch_n - self.target_pitch)
-        # 锁定角只是“预测一致”；开火前还要求实测云台已经跟上锁定角，
-        # 避免预测稳定但云台还没转过去就发弹。
-        aligned_locked = (abs(gw.wrap_pi(self.target_yaw - yaw)) < self.fire_tolerance
-                          and abs(self.target_pitch - pitch) < self.fire_tolerance)
-        fire_ok = (self.fire_enabled
-                   and dt_target > -0.02
-                   and aligned_locked
-                   and err_yaw <= self.fire_tolerance
-                   and err_pitch <= self.fire_tolerance)
-
-        if fire_ok:
-            state = "FIRE"
-            upd = VisionUpdate(
-                yaw=yaw_n, pitch=pitch_n, mode=2, fire=True,
-                target=target, theta=real_target,
-                quat=tuple(gw.target_quaternion(self.side, real_target)),
-                state=state,
-                debug=self._draw(image, blades, state) if self.debug_enabled else None,
-                event=self._event(state))
-            upd = self._annotate(upd, horizon=horizon)
-        else:
-            # 用户手写逻辑：alpha 平滑，慢慢把锁定角修正到最新预测
-            self.target_yaw = self.alpha * yaw_n + (1.0 - self.alpha) * self.target_yaw
-            self.target_pitch = self.alpha * pitch_n + (1.0 - self.alpha) * self.target_pitch
-            state = "STACK"
-            upd = VisionUpdate(
-                yaw=self.target_yaw, pitch=self.target_pitch, mode=1, fire=False,
-                target=target, theta=real_target,
-                quat=tuple(gw.target_quaternion(self.side, real_target)),
-                state=state,
-                debug=self._draw(image, blades, state) if self.debug_enabled else None,
-                event=self._event(state))
-            upd = self._annotate(upd, horizon=horizon)
-        self.last_update = upd
-        return upd
-
-    def _move_update(self,image,blades,yaw,pitch,now):
-        if self.mode == 0:
-            theta_model = self.fit.Omega(self.lead_ls)
-        else:
-            theta_model = self.fit.predict(self.lead_ekf)
-        if theta_model is None:
+            self.pred_stable_since = None
             return self._center_update(image, blades, yaw, pitch, "WAIT_PREDICTION")
 
         real_theta = self.fit.theta_sign * float(theta_model)
@@ -359,13 +351,14 @@ class RuneProcessor:
             self._reset_lock()
             self.stable_since = None
             return self._center_update(image, blades, yaw, pitch, "LOST->CENTER")
-        
-        self.flight_time = gw.flight_time_noair(self.side, target, self.ball_speed) + self.fixed_pred_time
+
+        # 每帧根据当前目标重算飞行时间（固定靶/运动靶都适用）
+        self.flight_time = (gw.flight_time_noair(self.side, target, self.ball_speed)
+                            + self.fixed_pred_time)
 
         if self.mode == 0:
             theta_target = self.fit.Omega(self.flight_time)
         else:
-            # is_only=True：只按 EKF 模型预测，不影响正常滤波
             theta_target = self.fit.predict(self.flight_time, True)
         if theta_target is None:
             theta_target = theta_model
@@ -374,47 +367,37 @@ class RuneProcessor:
         target = gw.target_point(self.side, real_target)
         yaw_n, pitch_n = gw.aim_at(self.side, target, self.ball_speed,
                                    yaw, pitch, 3)
-        
+
         err_yaw = gw.wrap_pi(yaw_n - yaw)
         err_pitch = pitch_n - pitch
         aligned_track = (abs(err_yaw) < self.track_tolerance
                          and abs(err_pitch) < self.track_tolerance)
-        
+
         if aligned_track:
             if self.pred_stable_since is None:
                 self.pred_stable_since = now
             stable = (now - self.pred_stable_since) >= self.stable_seconds
         else:
-            self.stable_since = None
+            # 必须清零的是 pred_stable_since，不是 stable_since
+            self.pred_stable_since = None
             stable = False
 
-        if stable:
-            state = "FIRE"
-            upd = VisionUpdate(
-                yaw=yaw_n, pitch=pitch_n, mode=2, fire=True,
-                target=target, theta=real_target,
-                quat=tuple(gw.target_quaternion(self.side, real_target)),
-                state=state,
-                debug=self._draw(image, blades, state) if self.debug_enabled else None,
-                event=self._event(state))
-            upd = self._annotate(upd, horizon=self.flight_time)
-        else:
-            state = "STACK"
-            upd = VisionUpdate(
-                yaw=yaw_n, pitch=pitch_n, mode=1, fire=False,
-                target=target, theta=real_target,
-                quat=tuple(gw.target_quaternion(self.side, real_target)),
-                state=state,
-                debug=self._draw(image, blades, state) if self.debug_enabled else None,
-                event=self._event(state))
-            upd = self._annotate(upd, horizon=self.flight_time)
-        self.last_update = upd
-        return upd
-
-
+        fire = bool(self.fire_enabled and stable)
+        if fire:
+            self.target_has_fired = True
+        state = "FIRE" if fire else "STACK"
+        upd = VisionUpdate(
+            yaw=yaw_n, pitch=pitch_n, mode=2 if fire else 1, fire=fire,
+            target=target, theta=real_target,
+            quat=tuple(gw.target_quaternion(self.side, real_target)),
+            state=state,
+            debug=self._draw(image, blades, state) if self.debug_enabled else None,
+            event=self._event(state))
+        self.last_update = self._annotate(upd, horizon=self.flight_time)
+        return self.last_update
 
     # ------------------------------------------------------------------
-    # 未锁定：跟踪；稳定 stable_seconds 后锁定未来击打时刻
+    # 未进入运动预瞄：跟踪；连续稳定 stable_seconds 后进入 STACK
     # ------------------------------------------------------------------
     def _track_update(self, image, blades, yaw, pitch, now):
         track_ready = True
@@ -471,10 +454,9 @@ class RuneProcessor:
             self.last_update = self._annotate(upd, horizon=lead)
             return self.last_update
 
-        # ---- 稳定：锁定一个未来时刻 target_time ----
+        # ---- 稳定：进入运动预瞄准 ----
         flight = gw.flight_time_noair(self.side, target, self.ball_speed)
         pred_time = max(0.0, flight) + self.fixed_pred_time
-        self.target_time = now + pred_time
         self.flight_time = flight + self.fixed_pred_time
         if self.mode == 0:
             theta_target = self.fit.Omega(pred_time)
@@ -487,9 +469,8 @@ class RuneProcessor:
         target_pred = gw.target_point(self.side, real_target)
         yaw_n, pitch_n = gw.aim_at(self.side, target_pred, self.ball_speed,
                                    yaw, pitch, 3)
-        self.target_yaw = yaw_n
-        self.target_pitch = pitch_n
         self.have_target = True
+        self.pred_stable_since = None
         state = "STACK"
         upd = VisionUpdate(
             yaw=yaw_n, pitch=pitch_n, mode=1, fire=False,

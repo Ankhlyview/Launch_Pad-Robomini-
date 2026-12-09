@@ -32,8 +32,9 @@ def generate_launch_description():
     ekf_w0 = LaunchConfiguration("ekf_w0")
     lost_grace = LaunchConfiguration("lost_grace_seconds")
     track_tol = LaunchConfiguration("track_tolerance")
-    alpha = LaunchConfiguration("alpha")
     fixed_pred = LaunchConfiguration("fixed_pred_time")
+    transpose_time = LaunchConfiguration("transpose_time")
+    target_timeout = LaunchConfiguration("target_timeout_seconds")
     rune_mode = LaunchConfiguration("rune_mode")
     q_theta = LaunchConfiguration("ekf_q_theta")
     q_a = LaunchConfiguration("ekf_q_a")
@@ -58,8 +59,9 @@ def generate_launch_description():
         DeclareLaunchArgument("debug_image", default_value="true"),
         DeclareLaunchArgument("lost_grace_seconds", default_value="0.2"),
         DeclareLaunchArgument("track_tolerance", default_value="0.04"),
-        DeclareLaunchArgument("alpha", default_value="0.6"),
         DeclareLaunchArgument("fixed_pred_time", default_value="0.1"),
+        DeclareLaunchArgument("transpose_time", default_value="0.05"),
+        DeclareLaunchArgument("target_timeout_seconds", default_value="2.8"),
         DeclareLaunchArgument("debug_compare", default_value="false"),
         DeclareLaunchArgument("record_csv", default_value="false"),
         DeclareLaunchArgument("record_path", default_value="/tmp/rune_angles.csv"),
@@ -98,8 +100,9 @@ def generate_launch_description():
                     "ekf_q_lambda": ParameterValue(q_lambda, value_type=float),
                     "lost_grace_seconds": ParameterValue(lost_grace, value_type=float),
                     "track_tolerance": ParameterValue(track_tol, value_type=float),
-                    "alpha": ParameterValue(alpha, value_type=float),
                     "fixed_pred_time": ParameterValue(fixed_pred, value_type=float),
+                    "transpose_time": ParameterValue(transpose_time, value_type=float),
+                    "target_timeout_seconds": ParameterValue(target_timeout, value_type=float),
                     "debug_compare": ParameterValue(debug_compare, value_type=bool),
                     "record_csv": ParameterValue(record_csv, value_type=bool),
                     "record_path": record_path,

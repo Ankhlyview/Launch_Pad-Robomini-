@@ -19,7 +19,7 @@ class Fitting:
     def __init__(self, k, mode=0, color="blue", min_length=30, length=50,
                  init_seconds=2.5, min_init_samples=10, theta_sign=-1.0,
                  ekf_r=1e-2, ekf_a0=None, ekf_w0=None,
-                 rune_mode="big", ekf_q=None):
+                 rune_mode="big", ekf_q=None, transpose_time=0.05):
         self.mode = int(mode)             # 0 最小二乘, 1 EKF
         self.init_seconds = float(init_seconds)
         self.rune_mode = str(rune_mode).lower()
@@ -37,7 +37,7 @@ class Fitting:
 
         self.origin_time = None
         self.reset_gap = 0.5              # 丢靶超过这么久就清空窗口
-        self.transpose_time = 0.05
+        self.transpose_time = float(transpose_time)  # 图像/处理链路延迟补偿
 
         self.window_theta = deque(maxlen=self.length)
         self.window_blade = deque(maxlen=self.length)
@@ -77,12 +77,23 @@ class Fitting:
     # ------------------------------------------------------------------
     #  取数
     # ------------------------------------------------------------------
-    def get_value(self, img, yaw, pitch):
-        """采一帧：检测 -> 像素转角度 -> 入窗。返回本帧角度，没有目标返回 None。"""
-        now = time.time()
+    def get_value(self, img, yaw, pitch, stamp=None):
+        """采一帧：检测 -> 像素转角度 -> 入窗。
+
+        ``stamp`` 优先使用图像 header.stamp（仿真时间）；没有时退回墙钟。
+        ``transpose_time`` 只在没有 stamp 的离线调用中扣除，用于补偿固定链路延迟。
+        """
+        if stamp is not None:
+            # ROS 图像时间戳已经是采集时刻，不能再减去传输延迟，否则会重复补偿
+            now = float(stamp)
+            extra_delay = 0.0
+        else:
+            # 没有 header.stamp 的离线调用才用墙钟，并允许固定延迟补偿
+            now = time.time()
+            extra_delay = self.transpose_time
         if self.origin_time is None:
             self.origin_time = now
-        self.now = now - self.origin_time - self.transpose_time
+        self.now = now - self.origin_time - extra_delay
 
         blades = self.Detect.detect_process(img)
         self.window_blade.append(blades)
@@ -185,7 +196,7 @@ class Fitting:
         """按当前模式预测 delta 秒后的角度。
 
         ``is_only=True`` 时只按 EKF 模型外推，不做状态更新，也不要求窗口非空；
-        这是用户逻辑里“锁定未来 target_time”使用的接口。
+        这是运动预瞄准里计算未来命中时刻使用的接口。
         """
         if is_only:
             if (not self.ekf_ready or self.X is None

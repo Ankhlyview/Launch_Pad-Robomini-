@@ -173,8 +173,9 @@ def main(args=None):
     node.declare_parameter("ekf_q_a", 1e-8)
     node.declare_parameter("ekf_q_w", 1e-10)
     node.declare_parameter("ekf_q_lambda", 1e-8)
-    node.declare_parameter("alpha", 0.6)              # target_yaw/pitch smoothing
     node.declare_parameter("fixed_pred_time", 0.1)    # extra lock lead (s)
+    node.declare_parameter("transpose_time", 0.05)    # fallback latency when stamp is absent
+    node.declare_parameter("target_timeout_seconds", 2.8)  # no FIRE in this window -> wait next target
     node.declare_parameter("debug_image", True)
     node.declare_parameter("debug_rate", 10.0)
     node.declare_parameter("debug_compare", False)
@@ -209,8 +210,9 @@ def main(args=None):
         ekf_q_a=float(node.get_parameter("ekf_q_a").value),
         ekf_q_w=float(node.get_parameter("ekf_q_w").value),
         ekf_q_lambda=float(node.get_parameter("ekf_q_lambda").value),
-        alpha=float(node.get_parameter("alpha").value),
         fixed_pred_time=float(node.get_parameter("fixed_pred_time").value),
+        transpose_time=float(node.get_parameter("transpose_time").value),
+        target_timeout_seconds=float(node.get_parameter("target_timeout_seconds").value),
         debug=bool(node.get_parameter("debug_image").value),
     )
     bridge = VisionRosBridge(node, processor,
@@ -254,7 +256,12 @@ def main(args=None):
             if item is None or not bridge.ready():
                 continue
             image, header = item
-            update = processor.update(image, bridge.k, bridge.yaw, bridge.pitch)
+            # 使用图像时间戳（仿真时间）而不是处理时刻；0 表示没有有效 stamp
+            stamp = float(header.stamp.sec) + float(header.stamp.nanosec) * 1e-9
+            if stamp <= 0.0:
+                stamp = None
+            update = processor.update(image, bridge.k, bridge.yaw, bridge.pitch,
+                                      stamp=stamp)
             if update is None:
                 continue
             if bool(node.get_parameter("debug_compare").value) and gt.get("theta") is not None and update.theta is not None:

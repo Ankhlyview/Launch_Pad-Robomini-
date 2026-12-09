@@ -80,21 +80,35 @@ ros2 run rqt_image_view rqt_image_view /rune/detection/debug_image
                │ 窗口/初始化/收敛完成              │
                ▼                                 │
           ┌─────────┐  连续对准 stable_seconds  ┌──────┐
-          │  TRACK  │──────────────────────────►│ STACK│  锁定 target_time
+          │  TRACK  │──────────────────────────►│ STACK│  运动预瞄准
           └────┬────┘                           └──┬───┘
-               │ 失去目标                          │ 每帧预测同一未来时刻
+               │ 失去目标                          │ 每帧重算未来命中点
                │                                  ▼
                │                              ┌──────┐
-               └────────────► CENTER ◄────────│ FIRE │
-                                              └──────┘
+               │                              │ FIRE │
+               │                              └──┬───┘
+               │                                 │ 换靶后 2.8s 内未 FIRE
+               │                                 ▼
+               │                         ┌────────────────┐
+               └────────────────────────►│ WAIT_NEXT_TARGET│
+                                          └────────────────┘
 ```
 
-锁定后的逻辑（`target_time` 固定）：
+运动预瞄准逻辑：
 
-- 每帧用同一个 `target_time` 预测未来靶位姿；
-- 新预测与锁定的 `target_yaw/pitch` 都小于 `fire_tolerance` → `FIRE`；
-- 否则用 `alpha` 平滑修正 `target_yaw/pitch`，继续 `STACK`；
-- `target_time` 过期 >0.3 s → 放弃锁定，重新跟踪。
+- 稳定后进入 `STACK`，不再锁定一个固定 `target_time`；
+- 每帧重新计算“当前预测 + 飞行时间”的未来命中点；
+- 云台连续对准未来命中点 `stable_seconds` → `FIRE`；
+- 偏离后清零预瞄稳定计时，必须重新连续对准；
+- `fire=false` 时只输出 `STACK`，不发 `mode=2`；
+- **每个换靶周期从检测到换靶开始计时**：
+  - 2.8 s 内成功 FIRE → 本目标周期正常结束；
+  - 2.8 s 内没有 FIRE → 进入 `WAIT_NEXT_TARGET`，云台回中心；
+  - 等待期间 EKF 继续更新/预测，不停止；
+  - 下一次换靶检测到后，重新开始计时和预瞄；
+- 目标丢失/换靶 → 清空预瞄状态，回中心等待。
+
+> 注意：第一次 EKF 目标包含 2.5 s 初始化 + 1.5 s 收敛，2.8 s 超时可能先触发；这是按“换靶开始计时”的严格实现。若希望第一个目标也来得及，可临时把 `target_timeout_seconds` 调大，或先让 EKF 完成初始化再开始计时。
 
 ### 最小二乘（mode=0）
 
@@ -173,7 +187,7 @@ ros2 service call /rune/set_mode robomini_interfaces/srv/SetRuneMode "{mode: big
 | `ekf_lead_time` | 0.20 | EKF 预测到多少秒后 |
 | `ekf_init_seconds` | 2.5 | 首次识别到靶后的 EKF 初始化时长；中途换靶会重新计时 |
 | `ekf_settle_seconds` | 1.5 | EKF 初始化后的收敛时间 |
-| `stable_seconds` | 0.6 | 连续对准多久才输出开火 |
+| `stable_seconds` | 0.6 | 连续对准未来命中点多久才输出开火 |
 | `lost_grace_seconds` | 0.2 | 短时丢帧保持上一指令 |
 | `track_tolerance` | 0.04 | 稳定计时使用的对准阈值 rad |
 | `fire_tolerance` | 0.022 | 开火对准阈值 rad |
@@ -187,8 +201,9 @@ ros2 service call /rune/set_mode robomini_interfaces/srv/SetRuneMode "{mode: big
 | `ekf_q_a` | 1e-8 | a 每秒过程噪声方差 |
 | `ekf_q_w` | 1e-10 | w 每秒过程噪声方差 |
 | `ekf_q_lambda` | 1e-8 | lambda 每秒过程噪声方差 |
-| `alpha` | 0.6 | 锁定角的平滑系数 |
-| `fixed_pred_time` | 0.1 | 锁定未来击打时刻的附加提前量 s |
+| `fixed_pred_time` | 0.1 | 运动预瞄准额外提前量 s |
+| `target_timeout_seconds` | 2.8 | 换靶后多久内没有 FIRE 就等待下一次换靶 |
+| `transpose_time` | 0.05 | 无图像时间戳时的固定延迟补偿；ROS 运行优先使用图像 header.stamp |
 | `debug_compare` | false | 与 `/rune/state` 对比（仅诊断） |
 | `record_csv` | false | 逐帧记录角度到 CSV |
 | `record_path` | `/tmp/rune_angles.csv` | CSV 输出路径 |
@@ -198,14 +213,15 @@ launch 覆盖：
 ```bash
 ./run.sh mode:=1 side:=blue fire:=true \
   ekf_init_seconds:=2.5 ekf_settle_seconds:=1.5 \
-  stable_seconds:=0.6 ekf_a0:=1.0 ekf_w0:=1.95
+  stable_seconds:=0.6 ekf_a0:=1.0 ekf_w0:=1.95 \
+  target_timeout_seconds:=2.8
 ```
 
 ---
 
 ## 3.1 角度记录 / 画图
 
-运行节点时打开 CSV 记录：
+运行节点时打开 CSV 记录（运动预瞄准同样适用）：
 
 ```bash
 ./run.sh mode:=1 record_csv:=true record_path:=/tmp/rune_angles.csv
@@ -222,7 +238,7 @@ CSV 列包含：
 - `gt_theta`：`/rune/state` 当前 pending 靶真值角
 - `obs_theta`：摄像头检测得到的观测角
 - `pred_now`：当前时刻模型预测角
-- `pred_theta`：处理器输出的跟踪/锁定预测角
+- `pred_theta`：处理器输出的运动预瞄预测角
 - `err_obs` / `err_pred_now` / `err_pred_theta`：相对真值的 wrapped 误差
 - `state`、`horizon`、`fire`、`visible`
 - EKF 的 `ekf_a`、`ekf_w`、`ekf_lambda`
@@ -287,7 +303,7 @@ ros2 topic echo /score --once
 ```bash
 cd ros2_ws/src/robomini_vision
 /usr/bin/python3 -m pytest -q
-# 26 passed
+# 29 passed
 ```
 
 覆盖：检测 4/2 根、几何投影/弹道、LS 预测、EKF 2.5 s 初始化门限、空窗口保护、

@@ -22,8 +22,9 @@ robomini_vision:
     ekf_q_a: 0.00000001
     ekf_q_w: 0.0000000001
     ekf_q_lambda: 0.00000001
-    alpha: 0.6               # target_yaw/pitch 平滑系数
-    fixed_pred_time: 0.1     # 锁定击打时刻的额外提前量 s
+    fixed_pred_time: 0.1     # 运动预瞄的额外提前量 s
+    transpose_time: 0.05     # 无图像时间戳时的延迟补偿 s
+    target_timeout_seconds: 2.8  # 换靶后 2.8s 内未 FIRE，则等下一次换靶
 
     fire: true
     fire_tolerance: 0.022    # rad
