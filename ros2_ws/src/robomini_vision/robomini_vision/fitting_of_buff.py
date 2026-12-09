@@ -37,6 +37,7 @@ class Fitting:
 
         self.origin_time = None
         self.reset_gap = 0.5              # 丢靶超过这么久就清空窗口
+        self.transpose_time = 0.05
 
         self.window_theta = deque(maxlen=self.length)
         self.window_blade = deque(maxlen=self.length)
@@ -81,7 +82,7 @@ class Fitting:
         now = time.time()
         if self.origin_time is None:
             self.origin_time = now
-        self.now = now - self.origin_time
+        self.now = now - self.origin_time - self.transpose_time
 
         blades = self.Detect.detect_process(img)
         self.window_blade.append(blades)

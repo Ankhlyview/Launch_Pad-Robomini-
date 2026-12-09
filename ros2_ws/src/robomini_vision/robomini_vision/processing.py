@@ -121,6 +121,9 @@ class RuneProcessor:
         self.have_target = False
         self.alpha = float(alpha)
         self.fixed_pred_time = float(fixed_pred_time)
+        self.flight_time = None
+        self.is_move_update = True
+        self.pred_stable_since = None
 
     # ------------------------------------------------------------------
     # helpers
@@ -249,8 +252,11 @@ class RuneProcessor:
             return self._center_update(image, blades, yaw, pitch, "EKF_INIT")
 
         # ---------------- locked future impact ----------------
-        if self.have_target and self.target_time is not None and self.target_yaw is not None:
-            return self._locked_update(image, blades, yaw, pitch, now)
+        if self.have_target and self.target_time is not None and self.target_yaw is not None and self.flight_time is not None:
+            if self.is_move_update is None :
+                return self._locked_update(image, blades, yaw, pitch, now)
+            else:
+                return self._move_update(image,blades,yaw,pitch,now)
 
         return self._track_update(image, blades, yaw, pitch, now)
 
@@ -335,6 +341,78 @@ class RuneProcessor:
         self.last_update = upd
         return upd
 
+    def _move_update(self,image,blades,yaw,pitch,now):
+        if self.mode == 0:
+            theta_model = self.fit.Omega(self.lead_ls)
+        else:
+            theta_model = self.fit.predict(self.lead_ekf)
+        if theta_model is None:
+            return self._center_update(image, blades, yaw, pitch, "WAIT_PREDICTION")
+
+        real_theta = self.fit.theta_sign * float(theta_model)
+        target = gw.target_point(self.side, real_theta)
+        jump = None
+        if self.last_theta is not None:
+            jump = abs(gw.wrap_pi(real_theta - self.last_theta))
+        self.last_theta = real_theta
+        if jump is not None and jump > 0.5 * (2.0 * math.pi / 5.0):
+            self._reset_lock()
+            self.stable_since = None
+            return self._center_update(image, blades, yaw, pitch, "LOST->CENTER")
+        
+        self.flight_time = gw.flight_time_noair(self.side, target, self.ball_speed) + self.fixed_pred_time
+
+        if self.mode == 0:
+            theta_target = self.fit.Omega(self.flight_time)
+        else:
+            # is_only=True：只按 EKF 模型预测，不影响正常滤波
+            theta_target = self.fit.predict(self.flight_time, True)
+        if theta_target is None:
+            theta_target = theta_model
+
+        real_target = self.fit.theta_sign * float(theta_target)
+        target = gw.target_point(self.side, real_target)
+        yaw_n, pitch_n = gw.aim_at(self.side, target, self.ball_speed,
+                                   yaw, pitch, 3)
+        
+        err_yaw = gw.wrap_pi(yaw_n - yaw)
+        err_pitch = pitch_n - pitch
+        aligned_track = (abs(err_yaw) < self.track_tolerance
+                         and abs(err_pitch) < self.track_tolerance)
+        
+        if aligned_track:
+            if self.pred_stable_since is None:
+                self.pred_stable_since = now
+            stable = (now - self.pred_stable_since) >= self.stable_seconds
+        else:
+            self.stable_since = None
+            stable = False
+
+        if stable:
+            state = "FIRE"
+            upd = VisionUpdate(
+                yaw=yaw_n, pitch=pitch_n, mode=2, fire=True,
+                target=target, theta=real_target,
+                quat=tuple(gw.target_quaternion(self.side, real_target)),
+                state=state,
+                debug=self._draw(image, blades, state) if self.debug_enabled else None,
+                event=self._event(state))
+            upd = self._annotate(upd, horizon=self.flight_time)
+        else:
+            state = "STACK"
+            upd = VisionUpdate(
+                yaw=yaw_n, pitch=pitch_n, mode=1, fire=False,
+                target=target, theta=real_target,
+                quat=tuple(gw.target_quaternion(self.side, real_target)),
+                state=state,
+                debug=self._draw(image, blades, state) if self.debug_enabled else None,
+                event=self._event(state))
+            upd = self._annotate(upd, horizon=self.flight_time)
+        self.last_update = upd
+        return upd
+
+
+
     # ------------------------------------------------------------------
     # 未锁定：跟踪；稳定 stable_seconds 后锁定未来击打时刻
     # ------------------------------------------------------------------
@@ -397,6 +475,7 @@ class RuneProcessor:
         flight = gw.flight_time_noair(self.side, target, self.ball_speed)
         pred_time = max(0.0, flight) + self.fixed_pred_time
         self.target_time = now + pred_time
+        self.flight_time = flight + self.fixed_pred_time
         if self.mode == 0:
             theta_target = self.fit.Omega(pred_time)
         else:
