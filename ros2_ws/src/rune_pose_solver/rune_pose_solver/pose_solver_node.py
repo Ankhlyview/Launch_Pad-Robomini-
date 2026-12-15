@@ -1,14 +1,4 @@
 #!/usr/bin/env python3
-"""ROS 2 node: consume pending-target 2D detections and solve world pose/aim.
-
-Pipeline:
-    /rune/detections + /camera/camera_info + /gimbal_to_vision
-        -> single RuneAimSolution message (/rune/aim_solution)
-
-The message contains the target pose and the current barrel yaw/pitch delta,
-with no stamp/frame_id metadata.  This package does not publish to
-/vision_to_gimbal; it only computes the pose and rotation error.
-"""
 
 from __future__ import annotations
 

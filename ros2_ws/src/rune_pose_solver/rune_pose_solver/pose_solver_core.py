@@ -1,9 +1,3 @@
-"""Pure pose / aim-angle solver for a pending rune target.
-
-No ROS imports.  Input is a pixel detection center plus camera intrinsics and
-current gimbal yaw/pitch.  Output is the target world pose and the yaw/pitch
-delta the barrel must rotate through to aim at it.
-"""
 
 from __future__ import annotations
 

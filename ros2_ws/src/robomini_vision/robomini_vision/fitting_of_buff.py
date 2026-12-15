@@ -155,10 +155,7 @@ class Fitting:
         return float(self.window_time[-1] - self.window_time[0])
 
     def try_init_ekf(self):
-        """首次识别到待激活靶后，收集满 init_seconds 再做一次 EKF 初始化。
-
-        只有在 EKF 模式且尚未初始化时才会执行；返回是否刚刚完成初始化。
-        """
+        """进行一次这个初始化,初始话的过程中如果有换靶等操作都重置"""
         if self.mode != 1 or self.ekf_ready:
             return False
         if self.first_seen is None:
@@ -189,11 +186,7 @@ class Fitting:
         return float(max(unwrapped) - min(unwrapped))
 
     def predict(self, delta, is_only: bool = False):
-        """按当前模式预测 delta 秒后的角度。
-
-        ``is_only=True`` 时只按 EKF 模型外推，不做状态更新，也不要求窗口非空；
-        这是运动预瞄准里计算未来命中时刻使用的接口。
-        """
+        """用于预测这个角度,is_only是EKF不进行更新的预测"""
         if is_only:
             if (not self.ekf_ready or self.X is None
                     or self.now is None):
@@ -246,9 +239,7 @@ class Fitting:
         k, b = np.linalg.lstsq(A, th, rcond=None)[0]
         return float(k * (t[-1] - t[0] + delta) + b)
 
-    # ------------------------------------------------------------------
-    #  换靶（5 个靶，间隔 72°）
-    # ------------------------------------------------------------------
+
     def delta_theta(self, theta, ptheta):
         """从 ptheta 到 theta 的最短有符号角差，落在 (-pi, pi]。"""
         return (float(theta) - float(ptheta) + math.pi) % (2.0*math.pi) - math.pi
@@ -261,11 +252,10 @@ class Fitting:
             self.delta_angle += step * round(jump / step)
         return self.delta_angle
 
-    # ------------------------------------------------------------------
+
     #  EKF：初始化 + 逐帧运行
-    # ------------------------------------------------------------------
     def _fit_covariance(self, ts, zu, a0, w0, lam0, sig_theta):
-        """对于4个状态量进行P的预测"""
+        """对于4个状态量进行P的预测(给定一个初始化的P)"""
         try:
             K0 = self.EKF.K0
             t = np.asarray(ts, dtype=float) - float(ts[0])

@@ -112,9 +112,6 @@ class RuneProcessor:
         self.waiting_next_target = False
         self.last_obs_theta = None
 
-    # ------------------------------------------------------------------
-    # helpers
-    # ------------------------------------------------------------------
     def _center_target(self):
         """返回旋转中心的世界坐标"""
         g = gw.geometry_init(self.side)
