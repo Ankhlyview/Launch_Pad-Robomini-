@@ -1,15 +1,3 @@
-#!/usr/bin/env python3
-"""Standalone OpenCV camera preview (no ROS).
-
-Usage:
-    /usr/bin/python3 open_camera.py
-    /usr/bin/python3 open_camera.py --device 1
-    /usr/bin/python3 open_camera.py --device /dev/video0
-    /usr/bin/python3 open_camera.py --device /path/to/video.mp4
-
-Press q or Esc in the OpenCV window to quit.
-"""
-
 from __future__ import annotations
 
 import argparse
