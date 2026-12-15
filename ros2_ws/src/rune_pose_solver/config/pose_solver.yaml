@@ -9,7 +9,4 @@ rune_pose_solver:
     camera_info_topic: /camera/camera_info
     gimbal_topic: /gimbal_to_vision
 
-    target_pose_topic: /rune/target_pose
-    aim_delta_topic: /rune/aim_delta
-    aim_angles_topic: /rune/aim_angles
-    target_theta_topic: /rune/target_theta
+    solution_topic: /rune/aim_solution

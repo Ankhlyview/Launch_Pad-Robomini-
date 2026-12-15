@@ -1,11 +1,11 @@
 # rune_pose_solver
 
-独立解算包：消费 `rune_detector` 输出的待激活靶像素检测，结合相机内参和云台当前 yaw/pitch，输出：
+独立解算包：同一个节点 `pose_solver_node` 消费 `rune_detector` 的待激活靶检测，结合相机内参和云台当前 yaw/pitch，只发布一条 `RuneAimSolution` 消息，包含：
 
 - 待激活靶的世界位姿；
-- 枪管当前朝向目标需要的 yaw/pitch 转角；
-- 目标在机关圆周上的角度 θ；
-- 绝对瞄准角 yaw/pitch。
+- 枪管当前朝向目标需要的 yaw/pitch 偏转角。
+
+消息里没有 `stamp` 和 `frame_id`。
 
 不订阅相机图像、不发布云台控制指令，也不修改其他功能包。
 
@@ -21,23 +21,39 @@
 
 | 话题 | 类型 | 说明 |
 |---|---|---|
-| `/rune/target_pose` | `geometry_msgs/PoseStamped` | 靶中心世界位姿 |
-| `/rune/aim_delta` | `geometry_msgs/Vector3Stamped` | x=Δyaw(rad), y=Δpitch(rad), z=距离(m) |
-| `/rune/aim_angles` | `geometry_msgs/Vector3Stamped` | x=绝对 yaw, y=绝对 pitch, z=θ |
-| `/rune/target_theta` | `std_msgs/Float64` | 靶在 X-Z 圆周上的角度 |
+| `/rune/aim_solution` | `rune_pose_solver_interfaces/RuneAimSolution` | 位姿 + 偏转角，一条消息 |
 
-`/rune/aim_delta` 是“从当前云台朝目标瞄准需要转的角度”：
+消息结构：
 
 ```text
-Δyaw   = wrap(aim_yaw - current_yaw)
-Δpitch = aim_pitch - current_pitch
+geometry_msgs/Pose pose      # 靶中心世界位姿
+float64 delta_yaw            # Δyaw, rad
+float64 delta_pitch          # Δpitch, rad
 ```
+
+偏转角：
+
+```text
+delta_yaw   = wrap(aim_yaw - current_yaw)  rad
+delta_pitch = aim_pitch - current_pitch    rad
+```
+
+只发布这一条消息，不再发布 `target_pose`、`aim_delta`、`aim_angles`、`target_theta`。
 
 ## 构建
 
+消息定义在同工作区的新接口包 `rune_pose_solver_interfaces` 中，两个包一起编译：
+
 ```bash
 cd ~/Gitclone/Launch_Pad
-./build.sh --packages-select rune_pose_solver
+./build.sh --packages-select rune_pose_solver_interfaces rune_pose_solver
+```
+
+查看消息定义：
+
+```bash
+source ~/Gitclone/Launch_Pad/ros2_ws/install/setup.bash
+ros2 interface show rune_pose_solver_interfaces/msg/RuneAimSolution
 ```
 
 ## 运行
@@ -73,14 +89,12 @@ ros2 run rune_pose_solver pose_solver_node --ros-args \
 | `detection_topic` | `/rune/detections` | 检测输入话题 |
 | `camera_info_topic` | `/camera/camera_info` | 相机内参话题 |
 | `gimbal_topic` | `/gimbal_to_vision` | 云台状态话题 |
+| `solution_topic` | `/rune/aim_solution` | 单条位姿+偏转角输出 |
 
 ## 查看输出
 
 ```bash
-ros2 topic echo /rune/target_pose --once
-ros2 topic echo /rune/aim_delta --once
-ros2 topic echo /rune/aim_angles --once
-ros2 topic echo /rune/target_theta --once
+ros2 topic echo /rune/aim_solution --once
 ```
 
 ## 测试
