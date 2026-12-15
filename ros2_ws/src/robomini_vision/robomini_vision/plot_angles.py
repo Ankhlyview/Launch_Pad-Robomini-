@@ -6,7 +6,7 @@ Examples:
     python3 -m robomini_vision.plot_angles /tmp/rune_angles.csv --show
     python3 -m robomini_vision.plot_angles /tmp/rune_angles.csv --save /tmp/plot.png
 """
-
+"""这个是用AI写的绘图函数"""
 from __future__ import annotations
 
 import argparse

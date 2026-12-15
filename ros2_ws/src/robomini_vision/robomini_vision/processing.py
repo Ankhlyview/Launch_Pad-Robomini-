@@ -1,19 +1,3 @@
-"""Pure processing layer for the launch-pad vision package.
-
-通信代码在 ``exchange_info.py``，这里不导入 ROS。
-
-当前逻辑是“运动预瞄准”：
-
-1. 目标出现 -> TRACK；
-2. 连续对准 stable_seconds 后进入运动预瞄 STACK；
-3. 之后每帧重算“当前预测 + 飞行时间”的未来命中点，云台持续跟踪；
-4. 连续对准未来命中点 stable_seconds -> FIRE；
-5. 偏离则清零预瞄稳定计时；
-6. 目标丢失 -> 回机关中心；EKF 不停止，只做时间更新；
-7. 换靶 72° 跳变 -> 清空预瞄状态并回中心，等新靶稳定后重新预瞄；
-8. 换靶后 target_timeout_seconds 内没有 FIRE -> WAIT_NEXT_TARGET，
-   云台回中心但 EKF 继续运行，等下一次换靶重新开始。
-"""
 
 from __future__ import annotations
 
@@ -48,8 +32,6 @@ class VisionUpdate:
 
 
 class RuneProcessor:
-    """Detect -> fit/EKF -> lock impact pose -> stable/fire state machine."""
-
     def __init__(
         self,
         side: str = "blue",
@@ -82,8 +64,8 @@ class RuneProcessor:
         self.side = side
         self.mode = int(mode)
         self.ball_speed = float(ball_speed)
-        self.lead_ls = float(lead_ls)
-        self.lead_ekf = float(lead_ekf)
+        self.lead_ls = float(lead_ls)          # 最小二乘法的追踪的提前的时间
+        self.lead_ekf = float(lead_ekf)        # EKF的追踪的提前的时间
         self.ekf_init_seconds = float(ekf_init_seconds)
         self.rune_mode = str(rune_mode).lower()
         self.ekf_settle_seconds = float(ekf_settle_seconds)
@@ -134,16 +116,19 @@ class RuneProcessor:
     # helpers
     # ------------------------------------------------------------------
     def _center_target(self):
+        """返回旋转中心的世界坐标"""
         g = gw.geometry_init(self.side)
         return np.array([0.0, g["plane_y"], gw.hub_height], dtype=float)
 
     def _event(self, state):
+        """返回事件,主要是进行改变的"""
         if state != self.last_state:
             self.last_state = state
             return state
         return None
 
     def _draw(self, image, blades, state):
+        """在图像上进行绘图和书写一些标志"""
         vis = db.draw_blades(image, blades) if image is not None else None
         if vis is None:
             return None
@@ -165,11 +150,13 @@ class RuneProcessor:
         return vis
 
     def _reset_lock(self):
+        """在稳定之后进行的预瞄的参数的reset"""
         self.have_target = False
         self.flight_time = None
         self.pred_stable_since = None
 
     def _reset_attempt(self):
+        """初始化所有的识别的量"""
         self._reset_lock()
         self.stable_since = None
         self.last_theta = None
@@ -179,7 +166,7 @@ class RuneProcessor:
         self.last_obs_theta = None
 
     def _start_target_attempt(self, now):
-        # 只清预瞄状态，不重置 EKF：换靶时 EKF 继续运行
+        """开始一个目标的初始化"""
         self._reset_lock()
         self.stable_since = None
         self.last_theta = None
@@ -189,6 +176,7 @@ class RuneProcessor:
 
     def _target_switched(self, obs_theta):
         """用当前观测角检测 72° 换靶（而不是用预测角）。"""
+        # 这里这个72可以用更小一点的值
         if obs_theta is None:
             return False
         if self.last_obs_theta is None:
@@ -199,6 +187,7 @@ class RuneProcessor:
         return jump > 0.5 * (2.0 * math.pi / 5.0)
 
     def _target_timed_out(self, now):
+        """是否超时,这个超时是为了防止在球飞行的过程中换靶"""
         if not self.fire_enabled or self.target_has_fired:
             return False
         if self.target_start_time is None:
@@ -239,6 +228,7 @@ class RuneProcessor:
         return upd
 
     def _center_update(self, image, blades, yaw, pitch, state):
+        """这个是给云台在没有目标/超时返回等情况下的返回旋转中心的指令"""
         yaw_c, pitch_c = gw.aim_at(
             self.side, self._center_target(), self.ball_speed, yaw, pitch, 3)
         upd = VisionUpdate(
@@ -261,12 +251,13 @@ class RuneProcessor:
         blades = self.fit.window_blade[-1] if self.fit.window_blade else []
 
         has_target = (self.fit.have_z == 1) and bool(self.fit.window_theta)
+        # 这个是是否有目标()
         if not has_target:
             # EKF 不停止：没有量测时只做时间更新，继续维护模型。
             if self.mode == 1 and self.fit.ekf_ready and self.fit.X is not None:
                 try:
                     self.fit.run_ekf(0.0)
-                except Exception:  # noqa: BLE001
+                except Exception:  
                     pass
 
             # 短时丢帧保持上一指令，避免 FIRE 后立刻回中。
@@ -326,13 +317,7 @@ class RuneProcessor:
         return self._track_update(image, blades, yaw, pitch, now)
 
     def _move_update(self, image, blades, yaw, pitch, now):
-        """运动预瞄准：每帧重算“当前预测 + 飞行时间”的未来命中点。
-
-        这是当前唯一的工作模式：
-        * 云台连续对准未来命中点 stable_seconds 后 FIRE；
-        * 偏离后必须重新累计，不会因为旧稳定计时而立刻开火；
-        * fire_enabled=false 时只输出 STACK，不输出 mode=2。
-        """
+        """预瞄算法,主要就是在维护EKF的同时进行飞行时间的预测"""
         if self.mode == 0:
             theta_model = self.fit.Omega(self.lead_ls)
         else:
@@ -351,6 +336,7 @@ class RuneProcessor:
             self._reset_lock()
             self.stable_since = None
             return self._center_update(image, blades, yaw, pitch, "LOST->CENTER")
+        # 上面都是用来进行这个跳变检测的,并且维护这个EKF的更新()
 
         # 每帧根据当前目标重算飞行时间（固定靶/运动靶都适用）
         self.flight_time = (gw.flight_time_noair(self.side, target, self.ball_speed)
@@ -372,11 +358,13 @@ class RuneProcessor:
         err_pitch = pitch_n - pitch
         aligned_track = (abs(err_yaw) < self.track_tolerance
                          and abs(err_pitch) < self.track_tolerance)
+        # tarck_tolerance这个是用来进行这个精度调控的
 
         if aligned_track:
             if self.pred_stable_since is None:
                 self.pred_stable_since = now
             stable = (now - self.pred_stable_since) >= self.stable_seconds
+            # stable_seconds是用来进行稳定时间的
         else:
             # 必须清零的是 pred_stable_since，不是 stable_since
             self.pred_stable_since = None
@@ -396,10 +384,9 @@ class RuneProcessor:
         self.last_update = self._annotate(upd, horizon=self.flight_time)
         return self.last_update
 
-    # ------------------------------------------------------------------
-    # 未进入运动预瞄：跟踪；连续稳定 stable_seconds 后进入 STACK
-    # ------------------------------------------------------------------
+
     def _track_update(self, image, blades, yaw, pitch, now):
+        """追踪算法,必须要在预瞄之前追上这个靶"""
         track_ready = True
         if self.mode == 0:
             if len(self.fit.window_theta) < self.fit.min_length:

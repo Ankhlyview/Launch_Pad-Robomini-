@@ -1,15 +1,4 @@
-"""CSV recorder for camera angle / EKF prediction diagnostics.
-
-The recorder is deliberately ROS-free.  ``exchange_info.py`` fills one row per
-processed camera frame:
-
-* ``gt_theta``       : /rune/state pending target angle (simulation truth)
-* ``obs_theta``      : angle from the camera detection
-* ``pred_now``       : model prediction at the current frame time
-* ``pred_theta``     : processor output angle (lead / locked impact angle)
-* ``err_*``          : wrapped differences against gt_theta
-"""
-
+"""这个是用AI写的记录函数"""
 from __future__ import annotations
 
 import csv

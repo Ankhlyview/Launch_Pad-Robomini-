@@ -78,11 +78,7 @@ class Fitting:
     #  取数
     # ------------------------------------------------------------------
     def get_value(self, img, yaw, pitch, stamp=None):
-        """采一帧：检测 -> 像素转角度 -> 入窗。
-
-        ``stamp`` 优先使用图像 header.stamp（仿真时间）；没有时退回墙钟。
-        ``transpose_time`` 只在没有 stamp 的离线调用中扣除，用于补偿固定链路延迟。
-        """
+        """用Detect来获得一些值"""
         if stamp is not None:
             # ROS 图像时间戳已经是采集时刻，不能再减去传输延迟，否则会重复补偿
             now = float(stamp)
@@ -111,7 +107,7 @@ class Fitting:
 
         if target is None:
             self.have_z = -1
-            self.Z = 114.0                      # 哨兵：本帧没有观测
+            self.Z = 114.0                     
             # 丢靶太久就重开窗口，保证 theta / time 一一对应
             if self.window_time and self.now - self.window_time[-1] > self.reset_gap:
                 self.window_theta.clear()
@@ -153,7 +149,7 @@ class Fitting:
 
 
     def window_span(self):
-        """当前角度窗口覆盖的时间长度（s）。"""
+        """当前角度窗口覆盖的时间长度"""
         if len(self.window_time) < 2:
             return 0.0
         return float(self.window_time[-1] - self.window_time[0])
@@ -269,11 +265,7 @@ class Fitting:
     #  EKF：初始化 + 逐帧运行
     # ------------------------------------------------------------------
     def _fit_covariance(self, ts, zu, a0, w0, lam0, sig_theta):
-        """用积分模型 + 数值 Jacobian 估计 [theta0,a,w,lambda] 的协方差。
-
-        这比直接给固定的 0.08/0.05/0.30 标准差更符合本次拟合的数据质量。
-        若拟合病态、协方差不可信，则退回一个保守的对角阵。
-        """
+        """对于4个状态量进行P的预测"""
         try:
             K0 = self.EKF.K0
             t = np.asarray(ts, dtype=float) - float(ts[0])
@@ -321,12 +313,7 @@ class Fitting:
                             0.08 ** 2, 0.05 ** 2, 0.30 ** 2])
 
     def _clip_ekf_state(self):
-        """把 a/w 限制到题设范围，并在裁剪时同步修正 P。
-
-        原来只改 X 不改 P，会让滤波器仍然以为该参数方向很确定。
-        这里把被裁剪状态的协方差行/列清零，并重新给一个小的边界方差，
-        让后续量测仍然有机会把参数拉回范围内。
-        """
+        """裁减a/w到这个题目所给定的范围,并且修改这个P"""
         if self.X is None or self.P is None:
             return False
         clipped = False
