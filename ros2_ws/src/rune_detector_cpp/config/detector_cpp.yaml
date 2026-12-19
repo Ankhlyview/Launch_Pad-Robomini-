@@ -1,0 +1,14 @@
+rune_detector_cpp:
+  ros__parameters:
+    input_mode: auto
+    image_topic: /camera/image_raw
+    image_path: ""
+    color: blue
+    min_bar_area: 45.0
+    max_bar_area: 1000.0
+    cluster_dist: 85.0
+    file_period: 0.5
+    loop_files: true
+    show_window: true
+    save_dir: ""
+    publish_debug: true

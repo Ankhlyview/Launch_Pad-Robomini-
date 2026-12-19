@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>rune_detection_cpp</name>
+  <version>0.1.0</version>
+  <description>C++ HSV rune target detection core (no ROS dependency).</description>
+  <maintainer email="adh-a-a@example.com">adh-a-a</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>OpenCV</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

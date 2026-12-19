@@ -1,0 +1,32 @@
+robomini_vision_cpp:
+  ros__parameters:
+    side: blue
+    mode: 0
+    ball_speed: 12.0
+    lead_time: 0.06
+    ekf_lead_time: 0.20
+    ekf_init_seconds: 2.5
+    ekf_settle_seconds: 1.5
+    stable_seconds: 0.6
+    lost_grace_seconds: 0.2
+    track_tolerance: 0.04
+    window: 60
+    min_length: 20
+    ekf_r: 0.01
+    ekf_a0: 0.0
+    ekf_w0: 0.0
+    rune_mode: big
+    ekf_q_theta: 0.000001
+    ekf_q_a: 0.00000001
+    ekf_q_w: 0.0000000001
+    ekf_q_lambda: 0.00000001
+    fixed_pred_time: 0.1
+    transpose_time: 0.05
+    target_timeout_seconds: 2.8
+    fire: true
+    fire_tolerance: 0.022
+    debug_image: true
+    debug_rate: 10.0
+    debug_compare: false
+    record_csv: false
+    record_path: /tmp/rune_angles_cpp.csv

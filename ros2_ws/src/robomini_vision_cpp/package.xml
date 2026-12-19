@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>robomini_vision_cpp</name>
+  <version>0.1.0</version>
+  <description>C++ port of robomini_vision: detection, LS/EKF, motion pre-aim and gimbal control.</description>
+  <maintainer email="adh-a-a@example.com">adh-a-a</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>robomini_interfaces</depend>
+  <depend>cv_bridge</depend>
+  <depend>OpenCV</depend>
+  <depend>Eigen3</depend>
+  <depend>rune_geometry_cpp</depend>
+  <depend>rune_detection_cpp</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

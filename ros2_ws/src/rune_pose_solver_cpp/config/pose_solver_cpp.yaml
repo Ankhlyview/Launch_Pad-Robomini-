@@ -1,0 +1,10 @@
+rune_pose_solver_cpp:
+  ros__parameters:
+    side: blue
+    ball_speed: 12.0
+    use_gimbal_speed: true
+    pending_class: pending
+    detection_topic: /rune/detections
+    camera_info_topic: /camera/camera_info
+    gimbal_topic: /gimbal_to_vision
+    solution_topic: /rune/aim_solution
